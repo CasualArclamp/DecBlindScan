@@ -33,7 +33,11 @@ One tuner does one job at a time. The GUI sends jobs to a tuner thread (`apps/de
 - ID 10 is I2C access (`QBOX_I2CACCESS_CMD`, 259 bytes). Send it as a KSPROPERTY **Get**, with the struct as the instance data and as the output buffer.
 - `chip_add` is the 8-bit address. The STV0910 is `0xD0`. A 2-byte write of `F1 00` and a 1-byte read gives `0x51` (STV0910 MID).
 - `crates/dbs-tbs` sends `IOCTL_KS_PROPERTY` directly with `DeviceIoControl`. There is no DirectShow graph and no StreamReader.dll.
-- **Hazard:** one probe run blocked inside `tbs5927.sys`, and the process could not exit. The cause is not known yet. Thus every call has a 2 s timeout and a cancel, and the probe runs one step at a time (`examples/reg_probe.rs`).
+- Writes are a KSPROPERTY **Set** with `nlenth` 0. A Get with `nlenth` 0 fails with error 31.
+- Each call takes about 12 ms (about 83 calls a second), for any length from 1 to 32 bytes.
+- **Hazard:** a 64-byte read blocked `tbs5927.sys` until a replug. Keep transfers at 32 bytes or less. Every call has a 2 s timeout and a cancel.
+- The 5927 uses the demod path at `0xF2xx`: its AGC1 integrator is live, and the `0xF4xx` path reads 0.
+- I/Q: `ISYMB`/`QSYMB` is one register pair, so each symbol costs one call. That gives about 80 symbols a second.
 
 ## Licence of the reference code
 

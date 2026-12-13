@@ -53,6 +53,29 @@ fn main() {
                 "IQCONST {old:#04x} -> wrote {new:#04x}, read {back:#04x}, restored {restored:#04x}"
             );
         }
+        "write2" => {
+            // mode: "set" = KSPROPERTY Set, nlenth 0; "get1" = Get with a 1-byte read back.
+            use dbs_tbs::ks::{KSPROPERTY_TYPE_GET, KSPROPERTY_TYPE_SET};
+            let mode = args.get(1).map_or("set", String::as_str);
+            let old = q.read_reg(D, 0xF200).unwrap();
+            let new = old ^ 0x01;
+            let w = |v: u8| {
+                let mut rb = [0u8; 1];
+                match mode {
+                    "get1" => q.i2c_flags(D, &[0xF2, 0x00, v], &mut rb, KSPROPERTY_TYPE_GET),
+                    _ => q.i2c_flags(D, &[0xF2, 0x00, v], &mut [], KSPROPERTY_TYPE_SET),
+                }
+            };
+            eprintln!("write {new:#04x} ({mode})");
+            let r = w(new);
+            let back = q.read_reg(D, 0xF200).unwrap();
+            eprintln!("restore {old:#04x}");
+            let r2 = w(old);
+            let restored = q.read_reg(D, 0xF200).unwrap();
+            println!(
+                "{mode}: {r:?}/{r2:?} IQCONST {old:#04x} -> wrote {new:#04x}, read {back:#04x}, restored {restored:#04x}"
+            );
+        }
         "status" => {
             for (name, base) in [("path 0xF2xx", 0xF200u16), ("path 0xF4xx", 0xF400)] {
                 let r = |o: u16| q.read_reg(D, base + o).unwrap();
