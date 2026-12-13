@@ -173,5 +173,13 @@ Experiments, with `ts_probe` and `TS_REGS` (writes after the tune):
 
 The USB bridge seems to take only the first ~500 bytes of each frame. `TSSTATEM` (`0xF370`) is `0xFA` after a lock: `TSFRAME_MODE` is already set.
 
-EBSpro's StreamReader.dll lists "Turbosight BBFrame streaming support", "Force DVB-S2 BBframe mode" (with "Encapsulated in TS, PID 270" for the STiD135), and its StreamReader.ini has a `FrameMode=1` key for direct hardware control. Next step: let EBSpro stream this carrier with `FrameMode=1`, close it, and read the TS output registers that it leaves.
+EBSpro's StreamReader.dll lists "Turbosight BBFrame streaming support", "Force DVB-S2 BBframe mode" (with "Encapsulated in TS, PID 270" for the STiD135), and its StreamReader.ini has a `FrameMode=1` key for direct hardware control. EBSpro run with `FrameMode=1` on this carrier: it showed MIS (4), about 318 kbit/s on stream 0, and SYNC 250 / TEI 212 / CC 233 errors. The registers it left:
 
+- `PDELCTRL2` = `0xA1` (`FORCE_CONTINUOUS`; `FRAME_MODE` off)
+- `TSCFGL` = `0x24` (`EMBINDVB`)
+- `TSINSDELM/L` = `0x17/0xFF`
+- `TSDLYSET` = `00 78 C0`
+
+With these values the 5927 gives whole frames: header, data field, and 30-31 bytes that the demod adds. Filler frames (data field all 0x08) are clean. But in frames with data, 41-53 % of the bytes are repeats of the byte before (`a2a2a2`, `f1f1f1f1`). `TSFIFO_MANSPEED` 1-3, `TSFIFO_DVBCI` and `TSFIFO_DUTY50` do not change this. An ISI filter (`PDELCTRL1` `FILTER_EN`) passes only stream 0, which is all filler.
+
+Result: the USB bridge of the 5927 does not give clean generic-stream data, with our settings or with EBSpro's. GSE needs another source, for example an STiD135 card (BBFRAMEs in TS on PID 270) or I/Q from an SDR into DecSAT. `init()` now writes back the TS output registers that these tests change.

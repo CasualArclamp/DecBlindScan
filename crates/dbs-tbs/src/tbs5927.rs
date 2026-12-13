@@ -144,12 +144,21 @@ const COLD_INIT: &[(u16, u8)] = &[
     (0xF29D, 0x31), // BCLC2S28
     (0xF2B1, 0xCC), // MODCODLST1
     (0xF30D, 0x2A), // NOSRAMCFG
+    (0xF350, 0x00), // PDELCTRL1: no ISI filter
     (0xF351, 0x21), // PDELCTRL2
     (0xF35F, 0xFF), // ISIBITENA
     (0xF36F, 0x20), // PDELCTRL3
     (0xF372, 0x00), // TSCFGH
     (0xF374, 0x20), // TSCFGL
     (0xF375, 0x00), // TSSYNC: 0x20 (cold) gives 0x00 in place of the 0x47 sync byte
+    // TS output values from the EBSpro TS lock. The generic-stream tests
+    // (docs/DESIGN.md) change these; a new open puts them back.
+    (0xF373, 0x04), // TSCFGM
+    (0xF377, 0x00), // TSINSDELM
+    (0xF378, 0x00), // TSINSDELL
+    (0xF392, 0x01), // TSDLYSET2
+    (0xF393, 0x18), // TSDLYSET1
+    (0xF394, 0x00), // TSDLYSET0
 ];
 /// P2_NBITER_NF1..SF27: LDPC iterations, 100 for each MODCOD in the lock dump.
 const NBITER: std::ops::RangeInclusive<u16> = 0xFAC0..=0xFAF3;
