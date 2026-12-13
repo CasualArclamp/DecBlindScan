@@ -15,7 +15,7 @@ mod worker;
 
 use std::path::PathBuf;
 
-const USAGE: &str = "decblindscan [--device sim|tbs] [--start] [--tune] [--rfscan] [--mode1] [--iq] [--screenshot OUT.png] [--after SECS]";
+const USAGE: &str = "decblindscan [--device sim|tbs] [--start] [--tune | --tune-index N] [--rfscan] [--mode1] [--iq] [--screenshot OUT.png] [--after SECS]";
 
 fn main() -> eframe::Result {
     let mut screenshot = None;
@@ -25,12 +25,17 @@ fn main() -> eframe::Result {
     let mut rfscan = false;
     let mut mode1 = false;
     let mut iq = false;
+    let mut tune_index = 2usize;
     let mut device = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--start" => start = true,
             "--tune" => tune = true,
+            "--tune-index" => {
+                tune = true;
+                tune_index = args.next().and_then(|s| s.parse().ok()).unwrap_or(2);
+            }
             "--rfscan" => rfscan = true,
             "--mode1" => mode1 = true,
             "--iq" => iq = true,
@@ -66,6 +71,7 @@ fn main() -> eframe::Result {
                     rfscan,
                     mode1,
                     iq,
+                    tune_index,
                 },
             )))
         }),

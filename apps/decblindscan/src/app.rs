@@ -43,6 +43,8 @@ pub struct Start {
     pub mode1: bool,
     /// Open the I/Q tab (with `--tune`: after the tune).
     pub iq: bool,
+    /// The row (sorted by frequency) that `--tune` tunes.
+    pub tune_index: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +112,7 @@ pub struct App {
     tuned_name: Option<String>,
     /// `--tune`: tune the first carrier when the scan ends (unattended checks).
     tune_after_scan: bool,
+    tune_index: usize,
     shot: Shot,
 }
 
@@ -254,6 +257,7 @@ impl App {
             signal: None,
             tuned_name: None,
             tune_after_scan: start.tune,
+            tune_index: start.tune_index,
             shot,
         };
         if start.scan {
@@ -396,7 +400,7 @@ impl App {
                     let line = self.output.clone();
                     self.log(line);
                     if self.tune_after_scan && !self.discover.carriers.is_empty() {
-                        self.tune(2.min(self.discover.carriers.len() - 1));
+                        self.tune(self.tune_index.min(self.discover.carriers.len() - 1));
                     }
                 }
                 Event::RfPoint { range, point } => {

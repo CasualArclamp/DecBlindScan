@@ -127,6 +127,31 @@ const VSTATUSVIT: u16 = 0xF33E;
 /// Time for the stream layer to lock after the demod lock.
 const STREAM_TIMEOUT: Duration = Duration::from_millis(400);
 
+/// The demod setup that a cold 5927 needs (after a power cycle). These are
+/// the setup registers (not the status registers) that differ between a
+/// power-on dump and a dump taken while EBSpro held a lock (2026-12-13).
+/// Observed values only; see docs/DESIGN.md.
+const COLD_INIT: &[(u16, u8)] = &[
+    (0xF11C, 0x40), // OUTCFG
+    (0xF1B6, 0x22), // SYNTCTRL
+    (0xFA86, 0x06), // GENCFG
+    (0xF206, 0x19), // AGC1CN (AGC running)
+    (0xF25B, 0x80), // KREFTMG2
+    (0xF297, 0x1A), // ACLC2S2Q
+    (0xF298, 0x18), // ACLC2S28
+    (0xF299, 0x19), // ACLC2S216A
+    (0xF29A, 0x09), // ACLC2S232A
+    (0xF29D, 0x31), // BCLC2S28
+    (0xF2B1, 0xCC), // MODCODLST1
+    (0xF30D, 0x2A), // NOSRAMCFG
+    (0xF351, 0x21), // PDELCTRL2
+    (0xF35F, 0xFF), // ISIBITENA
+    (0xF36F, 0x20), // PDELCTRL3
+    (0xF372, 0x00), // TSCFGH
+];
+/// P2_NBITER_NF1..SF27: LDPC iterations, 100 for each MODCOD in the lock dump.
+const NBITER: std::ops::RangeInclusive<u16> = 0xFAC0..=0xFAF3;
+
 /// True when a TBS 5927 tuner filter is present.
 pub fn present() -> bool {
     ks::interfaces(&ks::KSCATEGORY_BDA_NETWORK_TUNER)
@@ -167,6 +192,33 @@ impl Tbs5927 {
             lnb_state: None,
             iq_point: None,
         })
+        .and_then(|t| t.init().map(|()| t))
+    }
+
+    /// Write the setup that a cold demod needs. Safe to repeat.
+    pub fn init(&self) -> io::Result<()> {
+        for &(reg, v) in COLD_INIT {
+            self.w(reg, v)?;
+        }
+        // STV6120 register 0x0A: bits 3 and 4 were clear after one power
+        // cycle (0x03) and set in every working dump (0x1B). With them clear
+        // no RF reaches the demod (POWERI 2, 2026-12-13).
+        self.w(I2CRPT, (RPT_CLOSED & !0x86) | 0x80)?;
+        let r = self.q.read_reg8(T, 0x0A).and_then(|v| {
+            if v & 0x18 != 0x18 {
+                self.q.write_regs8(T, 0x0A, &[v | 0x18])
+            } else {
+                Ok(())
+            }
+        });
+        self.w(I2CRPT, RPT_CLOSED)?;
+        r?;
+        let iters = [0x64u8; 0x34];
+        for (k, chunk) in iters.chunks(16).enumerate() {
+            self.q
+                .write_regs(D, NBITER.start() + 16 * k as u16, chunk)?;
+        }
+        Ok(())
     }
 
     fn w(&self, reg: u16, v: u8) -> io::Result<()> {

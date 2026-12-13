@@ -196,7 +196,7 @@ impl IqView {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(
-                        "One symbol for each I2C read: the plot fills at about 80 symbols a second.",
+                        "One symbol for each I2C read: the plot fills at 60-80 symbols a second.",
                     )
                     .small()
                     .color(theme::MUTED),

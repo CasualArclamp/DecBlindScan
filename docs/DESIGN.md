@@ -108,3 +108,24 @@ Open items: the MIS stream count (`MATSTR0` changes on every read), the ACM bit 
 - The useful bit rate counts the pilot blocks. EBSpro gives 16.715 Mbit/s for 12554.561 (8PSK 3/4, pilots on); that is the value for a frame without pilots. DecBlindScan gives 16.329 Mbit/s.
 - When the program closes (`Drop`), the demod stops and the LNB goes off, as in EBSpro.
 
+## Cold start (2026-12-13)
+
+After a power cycle (and no EBSpro) a blind scan found nothing, and `POWERI` was 2 at every frequency: no RF reached the ADC. The cause was STV6120 register `0x0A`. Its bits 3 and 4 were clear (`0x03`); every working dump had `0x1B`. `Tbs5927::init()` (called by `open()`) now sets them. With that, the cold box found the same five carriers in 32 s.
+
+`init()` also writes the demod setup values from the EBSpro lock dump (`COLD_INIT`: `OUTCFG`, `SYNTCTRL`, `GENCFG`, `AGC1CN`, `KREFTMG2`, the carrier-loop registers, `MODCODLST1`, `NOSRAMCFG`, `PDELCTRL2/3`, `ISIBITENA`, `TSCFGH`, and 100 LDPC iterations for each MODCOD). Which of these the demod needs is not known: each test needs a power cycle.
+
+## I/Q symbols (milestone 3, 2026-12-13)
+
+- Write `IQCONST` (`0xF200`) = `IQSYMB_SEL` (bits 4:0), then read `ISYMB`/`QSYMB` (`0xF202`) as 2 signed bytes: one symbol for each I2C call, 60-80 symbols a second.
+- Tap points on 12554.561 (8PSK 3/4, SNR 12 dB), 400 symbols each, MER from the program's own PSK decision:
+
+| Point | Picture | MER |
+|---|---|---|
+| 0 | 8PSK clusters, radius 55 | 12.0 dB |
+| 1 | 8PSK clusters, radius 55 (default) | 12.2 dB |
+| 2 | 8PSK clusters, radius 28 | 11.9 dB |
+| 3, 5, 6, 7 | a disc, no clusters | 5.7-8.1 dB |
+| 4 | a ring, no clear clusters | 10.9 dB |
+
+- The I/Q tab (layout A) reads symbols only while it is open and the carrier is locked. The MER on point 1 agrees with the demod SNR within 0.2 dB.
+
