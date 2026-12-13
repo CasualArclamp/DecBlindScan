@@ -889,7 +889,19 @@ impl Frontend for Tbs5927 {
         let snr = snr_db(noise / 4.0);
         let dbm = rf_dbm(u16::from_be_bytes(self.r16(0xF20E).map_err(err)?));
         // The MODCOD of the current frame (ACM changes it), else the scan's.
-        let m = self.r(DMDMODCOD).map_err(err)?;
+        // On DVB-S2, sample it: each read is one I2C transfer (about 12 ms),
+        // so 16 reads give about 30 samples a second with a 480 ms poll.
+        let mut m = self.r(DMDMODCOD).map_err(err)?;
+        let mut modcod_samples = [0u16; 32];
+        if !dvbs && locked {
+            for _ in 0..16 {
+                m = self.r(DMDMODCOD).map_err(err)?;
+                modcod_samples[usize::from((m >> 2) & 0x1F)] += 1;
+            }
+        }
+        let modcod = (!dvbs && locked)
+            .then_some((m >> 2) & 0x1F)
+            .filter(|&x| x > 0);
         let (modulation, fec, pilots, short) = if dvbs {
             (
                 Modulation::Qpsk,
@@ -937,6 +949,8 @@ impl Frontend for Tbs5927 {
             pre_ber: 0.0,
             ber: 0.0,
             ts_bitrate: if locked { ts_bitrate } else { 0.0 },
+            modcod,
+            modcod_samples,
         })
     }
 

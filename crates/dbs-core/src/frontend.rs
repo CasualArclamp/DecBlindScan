@@ -72,6 +72,12 @@ pub struct SignalInfo {
     pub ber: f64,
     /// TS bit rate at the capture pin, bit/s.
     pub ts_bitrate: f64,
+    /// DVB-S2 MODCOD of the current frame (1-28), at the last sample.
+    pub modcod: Option<u8>,
+    /// How many of this read's samples of the frame MODCOD had each
+    /// value (index = DVB-S2 MODCOD, 0 = dummy frame). ACM carriers change
+    /// it from frame to frame.
+    pub modcod_samples: [u16; 32],
 }
 
 /// One point of an RF scan.

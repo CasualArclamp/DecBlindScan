@@ -110,6 +110,7 @@ pub struct App {
     iq: IqView,
     player: crate::playerview::PlayerView,
     ipview: crate::ipview::IpView,
+    modcods: crate::modcods::Modcods,
     tuned_carrier: Option<dbs_core::Carrier>,
     /// `--iq`: open the I/Q tab when a tune starts.
     iq_after_tune: bool,
@@ -261,6 +262,7 @@ impl App {
             iq: IqView::default(),
             player: crate::playerview::PlayerView::default(),
             ipview: crate::ipview::IpView::default(),
+            modcods: crate::modcods::Modcods::default(),
             tuned_carrier: None,
             iq_after_tune: start.iq,
             player_after_tune: start.player,
@@ -385,6 +387,7 @@ impl App {
         self.discover.selected = Some(i);
         self.tuned_name = Some(carrier.short_name());
         self.tuned_carrier = Some(carrier.clone());
+        self.modcods.clear();
         self.iq.clear();
         if self.iq_after_tune {
             self.tab = Tab::Iq;
@@ -457,7 +460,10 @@ impl App {
                     let line = self.output.clone();
                     self.log(line);
                 }
-                Event::Signal(s) => self.signal = Some(s),
+                Event::Signal(s) => {
+                    self.modcods.add(&s);
+                    self.signal = Some(s);
+                }
                 Event::Iq(v) => self.iq.push(&v),
                 Event::Error(e) => {
                     self.output = format!("Error: {e}");
@@ -934,6 +940,11 @@ impl eframe::App for App {
             ui.label(RichText::new("Output").color(theme::ACCENT).small());
             ui.label(RichText::new(&self.output).monospace());
         });
+        // Layout A: the MODCODs of the tuned carrier, on every tab.
+        egui::Panel::right("modcods")
+            .resizable(false)
+            .exact_size(250.0)
+            .show(ui, |ui| self.modcods.ui(ui, self.tuned_name.as_deref()));
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Discover => {
                 self.scan_bar(ui);

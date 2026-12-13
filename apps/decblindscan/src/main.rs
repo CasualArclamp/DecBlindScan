@@ -10,6 +10,7 @@ mod discover;
 mod ipstate;
 mod ipview;
 mod iqview;
+mod modcods;
 mod playerview;
 mod rfscan;
 mod shot;

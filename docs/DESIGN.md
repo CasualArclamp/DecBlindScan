@@ -225,3 +225,11 @@ Result (corrected): the bytes are not clean, but the IP still decodes. The rate 
 
 - **Reset** next to the PID totals clears the PID counts in the analyser. PIDs that stopped (ghosts) go away, and the CC and other error counts start again from 0. The services stay.
 
+## MODCOD column (layout A, 2026-12-13)
+
+- A right column on every tab shows the MODCODs of the tuned DVB-S2 carrier, as DecSAT does: the share of the frames, the margin (SNR now minus the QEF Es/N0 of the MODCOD), and the current MODCOD lit.
+- Source: `DMDMODCOD` (`0xF211`, bits 6:2), read 16 times in each status read (each read is about 12 ms of I2C, so about 30 samples a second). `SignalInfo::modcod_samples` carries the counts.
+- The counts fade with a half life of about 10 s, so the list shows the MODCODs active now. Rows under 0.5 % are left out (misread values).
+- Not possible on the 5927: the decode rate for each MODCOD (DecSAT's "good" column). The demod gives no count of bad frames for each MODCOD.
+- Check on the 5927 (12406.9 V, ACM): QPSK 1/4, 8PSK 3/5, 8PSK 2/3, 8PSK 3/4 and 16APSK 2/3, margins +17.6 to +6.3 dB.
+

@@ -265,7 +265,45 @@ impl SimFrontend {
             pre_ber: 1e-7,
             ber: 0.0,
             ts_bitrate: c.bit_rate().unwrap_or(0.0),
+            ..Self::modcods(c)
         }
+    }
+
+    /// Made-up frame MODCOD samples: an ACM carrier spreads its frames over
+    /// four MODCODs (QPSK 1/2, QPSK 2/3, 8PSK 2/3, 16APSK 3/4); a CCM
+    /// carrier has none.
+    fn modcods(c: &Carrier) -> SignalInfo {
+        let mut s = SignalInfo::default();
+        if c.coding != crate::Coding::Acm {
+            // CCM: its one MODCOD in every frame.
+            let m = (1..=28u8).find(|&m| {
+                crate::dvbs2::modcod(m)
+                    .is_some_and(|(md, f)| md == c.modulation && Some(f) == c.fec)
+            });
+            if let Some(m) = m {
+                s.modcod_samples[usize::from(m)] = 16;
+                s.modcod = Some(m);
+            }
+            return s;
+        }
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let mut x = t.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        for _ in 0..16 {
+            x ^= x >> 29;
+            x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let m = match x % 10 {
+                0 => 4,
+                1..=3 => 6,
+                4..=7 => 13,
+                _ => 19,
+            };
+            s.modcod_samples[m] += 1;
+            s.modcod = Some(m as u8);
+        }
+        s
     }
 }
 
