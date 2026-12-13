@@ -68,7 +68,7 @@ impl Device {
     fn label(self) -> &'static str {
         match self {
             Device::Sim => "Simulated receiver (no hardware)",
-            Device::Tbs5927 => "TBS 5927 USB DVB-S2 Tuner",
+            Device::Tbs5927 => "TBS 5927 / 5927SE USB DVB-S2 Tuner",
         }
     }
 }
@@ -88,9 +88,7 @@ fn open_frontend(d: Device) -> Result<Box<dyn Frontend>, String> {
     match d {
         Device::Sim => Ok(Box::new(dbs_core::sim::SimFrontend::default())),
         #[cfg(windows)]
-        Device::Tbs5927 => dbs_tbs::tbs5927::Tbs5927::open()
-            .map(|t| Box::new(t) as Box<dyn Frontend>)
-            .map_err(|e| format!("TBS 5927: {e}")),
+        Device::Tbs5927 => dbs_tbs::open_any(),
         #[cfg(not(windows))]
         Device::Tbs5927 => Err("The TBS 5927 needs Windows.".into()),
     }

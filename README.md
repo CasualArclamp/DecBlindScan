@@ -15,7 +15,7 @@ It controls the demodulator directly, as EBSpro does.
 - IP: GSE carriers to IP packets, with DNS, SIP, a live Wireshark feed and pcap recording.
 
 Receivers: TBS 5927 and other TBS STV0910/STiD135 cards (Windows BDA), and the Linux DVB API.
-The TBS 5927 works on Windows. The other receivers are not done.
+The TBS 5927 works on Windows. The TBS 5927SE (AVL6261A) has a back end that is not tested on a real box. The other receivers are not done.
 Download the exe from the [latest release](https://github.com/CasualArclamp/DecBlindScan/releases/latest). Close EBSpro before you start it.
 
 ```powershell

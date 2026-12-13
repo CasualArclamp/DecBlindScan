@@ -26,7 +26,7 @@ const PID: &str = "pid_5927";
 /// TBS 5927SE (USB\\VID_734C&PID_5929, Device Manager, 2026-12-13). Its
 /// demod is an Availink AVL6261A, not an STV0910: this back end must not
 /// touch it (no register reads, no writes).
-const PID_SE: &str = "pid_5929";
+pub(crate) const PID_SE: &str = "pid_5929";
 
 /// True for a 5927 (STV0910), which opens without a chip check.
 fn known(key: &str) -> bool {
@@ -104,7 +104,7 @@ fn dvbs_fec(v: u8) -> Option<Fec> {
 }
 
 /// RF frequency of an IF inside one range (the reverse of `Lnb::tune`).
-fn rf_of(lnb: &Lnb, range: &ScanRange, if_khz: u32) -> u32 {
+pub(crate) fn rf_of(lnb: &Lnb, range: &ScanRange, if_khz: u32) -> u32 {
     let t = lnb.tune(range.start_khz);
     if t.inverted {
         let lo = range.start_khz + t.if_khz;
@@ -116,7 +116,7 @@ fn rf_of(lnb: &Lnb, range: &ScanRange, if_khz: u32) -> u32 {
 }
 
 /// Two reports of one carrier (overlapping windows, sub-ranges).
-fn same(a: &Carrier, b: &Carrier) -> bool {
+pub(crate) fn same(a: &Carrier, b: &Carrier) -> bool {
     a.freq_khz.abs_diff(b.freq_khz) < (a.symbol_rate.max(b.symbol_rate) / 4000).max(1_000)
 }
 
@@ -207,7 +207,7 @@ const MID_STV0910: u8 = 0x51;
 
 /// The TBS tuner filters, the 5927 first. A 5927 SE or another TBS box
 /// with an STV0910 can have a different product id.
-fn tbs_tuners() -> Vec<String> {
+pub(crate) fn tbs_tuners() -> Vec<String> {
     let mut v: Vec<String> = ks::interfaces(&ks::KSCATEGORY_BDA_NETWORK_TUNER)
         .into_iter()
         .filter(|p| p.to_ascii_lowercase().contains(VID))
@@ -218,7 +218,7 @@ fn tbs_tuners() -> Vec<String> {
 
 /// "vid_734c&pid_xxxx" of a device path: the same key is in the path of
 /// each filter of that box.
-fn device_key(path: &str) -> String {
+pub(crate) fn device_key(path: &str) -> String {
     let p = path.to_ascii_lowercase();
     let i = p.find(VID).unwrap_or(0);
     p[i..].chars().take(VID.len() + 9).collect()
@@ -232,7 +232,7 @@ fn find_device() -> io::Result<(Qbox, String)> {
         };
         let key = device_key(&path);
         if key.ends_with(PID_SE) {
-            // Availink AVL6261A: not this back end. No probe either.
+            // Availink AVL6261A: `tbs5927se`, not this back end. No probe.
             continue;
         }
         if known(&key) || q.read_reg(crate::qbox::STV0910_ADDR, MID).ok() == Some(MID_STV0910) {
@@ -243,8 +243,7 @@ fn find_device() -> io::Result<(Qbox, String)> {
     Err(io::Error::new(
         io::ErrorKind::NotFound,
         if se {
-            "the TBS 5927SE has an Availink AVL6261A demod: DecBlindScan supports only \
-             the STV0910 (TBS 5927) at this time"
+            "the only TBS box is a 5927SE (AVL6261A): see tbs5927se"
         } else {
             "no TBS 5927 (or other TBS STV0910 box) was found"
         },
@@ -518,7 +517,7 @@ impl Tbs5927 {
     }
 
     /// The RF part of a range as IF: (if_lo, if_hi, tone, inverted).
-    fn if_span(lnb: &Lnb, range: &ScanRange) -> Option<(u32, u32, bool, bool)> {
+    pub(crate) fn if_span(lnb: &Lnb, range: &ScanRange) -> Option<(u32, u32, bool, bool)> {
         let s = rf_steps(lnb, range, 1_000);
         let (a, b) = (s.first()?, s.last()?);
         if a.2 != b.2 {
@@ -704,47 +703,7 @@ impl Tbs5927 {
     /// tone off, message, tone burst, then the band tone, with 20 ms gaps
     /// (DiSEqC bus timing: at least 15 ms between parts).
     fn set_lnb(&mut self, lnb: &Lnb, pol: Pol, tone: bool) -> io::Result<()> {
-        let state = (pol, tone, lnb.diseqc);
-        let changed = self.lnb_state != Some(state);
-        self.lnb_for(pol)?;
-        if changed && lnb.diseqc != dbs_core::Diseqc::None {
-            let gap = || thread::sleep(Duration::from_millis(20));
-            self.q.set_22k(false)?;
-            // A switch that was without power needs time to start.
-            thread::sleep(Duration::from_millis(if self.lnb_state.is_none() {
-                300
-            } else {
-                20
-            }));
-            let horizontal = matches!(pol, Pol::H | Pol::L);
-            if let Some(m) = lnb.diseqc.message(horizontal, tone) {
-                self.q.diseqc(&m)?;
-                gap();
-                // A second copy for cascaded switches and slow receivers.
-                self.q.diseqc(&m)?;
-                gap();
-            }
-            if let dbs_core::Diseqc::ToneBurst(b) = lnb.diseqc {
-                self.q.tone_burst(b)?;
-                gap();
-            }
-        }
-        self.q.set_22k(tone)?;
-        if changed {
-            self.lnb_state = Some(state);
-            thread::sleep(Duration::from_millis(300));
-        }
-        Ok(())
-    }
-
-    fn lnb_for(&self, pol: Pol) -> io::Result<()> {
-        // V and R take 13 V, H and L take 18 V.
-        let volts = if matches!(pol, Pol::V | Pol::R) {
-            13
-        } else {
-            18
-        };
-        self.q.set_lnb_power(Some(volts))
+        set_lnb(&self.q, &mut self.lnb_state, lnb, pol, tone)
     }
 
     /// Open the repeater, check the tuner block, unfreeze the AGC. Returns the
@@ -1122,4 +1081,56 @@ mod device_tests {
         assert!(!super::known("vid_734c&pid_5929"));
         assert!(!super::known("vid_734c&pid_5928"));
     }
+}
+
+/// Set the LNB supply, the DiSEqC switch and the 22 kHz tone (see
+/// `Tbs5927::set_lnb`). The TBSACCESS calls work for each TBS box.
+pub(crate) fn set_lnb(
+    q: &Qbox,
+    lnb_state: &mut Option<(Pol, bool, dbs_core::Diseqc)>,
+    lnb: &Lnb,
+    pol: Pol,
+    tone: bool,
+) -> io::Result<()> {
+    let state = (pol, tone, lnb.diseqc);
+    let changed = *lnb_state != Some(state);
+    lnb_for(q, pol)?;
+    if changed && lnb.diseqc != dbs_core::Diseqc::None {
+        let gap = || thread::sleep(Duration::from_millis(20));
+        q.set_22k(false)?;
+        // A switch that was without power needs time to start.
+        thread::sleep(Duration::from_millis(if lnb_state.is_none() {
+            300
+        } else {
+            20
+        }));
+        let horizontal = matches!(pol, Pol::H | Pol::L);
+        if let Some(m) = lnb.diseqc.message(horizontal, tone) {
+            q.diseqc(&m)?;
+            gap();
+            // A second copy for cascaded switches and slow receivers.
+            q.diseqc(&m)?;
+            gap();
+        }
+        if let dbs_core::Diseqc::ToneBurst(b) = lnb.diseqc {
+            q.tone_burst(b)?;
+            gap();
+        }
+    }
+    q.set_22k(tone)?;
+    if changed {
+        *lnb_state = Some(state);
+        thread::sleep(Duration::from_millis(300));
+    }
+    Ok(())
+}
+
+fn lnb_for(q: &Qbox, pol: Pol) -> io::Result<()> {
+    // V and R take 13 V, H and L take 18 V.
+    let volts = if matches!(pol, Pol::V | Pol::R) {
+        13
+    } else {
+        18
+    };
+    q.set_lnb_power(Some(volts))
 }

@@ -218,8 +218,8 @@ Result (corrected): the bytes are not clean, but the IP still decodes. The rate 
 
 ## Device search
 
-- `Tbs5927::open` takes the first TBS tuner filter (`vid_734c`) that is a 5927 (`pid_5927`) or that has an STV0910 (`MID` `0xF100` = `0x51`). The TBS 5927SE (`pid_5929`) has an Availink AVL6261A demod, not an STV0910: the search skips it with no register access and says so in the error. The stream pins use the filters with the same `vid_734c&pid_xxxx`.
-- Not checked: a real 5927SE. An SE back end needs AVL6261A facts.
+- `Tbs5927::open` takes the first TBS tuner filter (`vid_734c`) that is a 5927 (`pid_5927`) or that has an STV0910 (`MID` `0xF100` = `0x51`). The TBS 5927SE (`pid_5929`) has an Availink AVL6261A demod, not an STV0910: `Tbs5927::open` skips it with no register access, and `dbs_tbs::open_any` opens it with the SE back end (see below). The stream pins use the filters with the same `vid_734c&pid_xxxx`.
+- Not checked: a real 5927SE.
 
 ## Player: PID reset
 
@@ -250,4 +250,31 @@ Result (corrected): the bytes are not clean, but the IP still decodes. The rate 
 - When you pick a satellite, the Discover tab shows its saved carriers and the output line says when the scan was. A blind scan replaces them.
 - Saved once a second when something changed (through a temporary file), and at close. A file that does not parse is left alone and the defaults are used; the log says so.
 - Checked on the simulator with a scratch file: a scan saves 8 carriers; a new start shows them; a start on the second entry loads its name, position and DiSEqC port 2. Not checked by a click: the combo switch, **+**, **Delete**, and the window restore.
+
+## TBS 5927SE back end (AVL6261A, 2026-12-13)
+
+Sources (all GPL-2.0-or-later, so a port into this GPL-3.0-or-later program is allowed; credit is in the file heads):
+
+- Availink AVL62x1 SDK 3.8.6: github.com/availink/dvb-frontends-availink. Registers, commands, enums, blind-scan flow.
+- AV201x tuner driver (Luis Alves): github.com/edision-open/dvb-frontends-avl62x1.
+- RDA5815M tuner sequence: github.com/Duoslow/usb-dvbs2-driver (`core/rda5815m.c`).
+
+The Availink firmware (`dvb-fe-avl62x1.fw`) has a closed licence. DecBlindScan does not ship it and does not load it: the TBS driver loads it when the box starts.
+
+Code: `crates/dbs-tbs/src/avl62x1.rs` (chip and tuners, on an `I2c` trait, with a fake chip for the tests) and `tbs5927se.rs` (the `Frontend`).
+
+- I2C: 24-bit big-endian memory addresses, then data. Reads in parts of 32 bytes, writes in parts of 28 data bytes (QBOX limit).
+- Open: the chip id `0x62615CA8` at `0x40000`, first at 7-bit address 0x14, then 0x15. Then the ready word (`0x5AA57FF7` at `0xA0`, no soft reset at `0x110840`). Then the tuner behind the repeater (`0x11801C`: 7 open, 6 closed, written three times): an RDA5815M at 0x0C (id in registers 0 and 1), else an AV2018 at 0x62. Each step only reads. A failed step stops the open with a message.
+- Commands: a 16-bit write to `0x200` (stream processor: `0xA00200`), then a wait until it reads 0 (50 x 10 ms). `HALT` 3, `ACQUIRE` 2, `BLIND_SCAN` 9.
+- Tune: the SDK rule. Below 15 Msps the tuner sits half a carrier width below the carrier, and the carrier offset goes to the firmware. Both tuners tune in 1 MHz steps; the offset includes the step error. Lock: `sp_lock` and `fec_lock`, 2.5 s at most.
+- Blind scan: both modes use the firmware search. Tuner steps of 40 MHz, filter 34 MHz single-sided, search range 90 %, minimum 1000 kS/s, 250 ms settle, 5 s for each step. The carrier list gives offset, symbol rate, standard, MODCOD, pilots, frame length and SNR.
+- Status: SNR (x100 dB), MODCOD (16 samples), ISI list of a multistream carrier, `rfagc_gain`.
+- ISI filter: `switch_stream` (stream type transport, wanted ISI).
+
+Limits and guesses:
+
+- Not tested on a real 5927SE: no box was at hand. The fake chip tests check the byte framing, the commands, the blind-scan list and the tuner words only.
+- The I2C address, the tuner type and the 27 MHz AV2018 crystal are guesses from the Availink reference designs and other AVL6261 receivers. The open checks the first two before any write.
+- The RF level in dBm is an estimate: `rfagc_gain` 25000 = -25 dBm, 55000 = -70 dBm.
+- No RF scan, no I/Q symbols, no MATYPE, no generic (GSE) streams on the SE.
 
