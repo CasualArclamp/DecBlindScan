@@ -110,7 +110,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
  "x11rb",
 ]
 
@@ -501,6 +501,8 @@ dependencies = [
  "dbs-core",
  "dbs-tbs",
  "decsat-audio",
+ "decsat-gse",
+ "decsat-ip",
  "decsat-ts",
  "decsat-video",
  "eframe",
@@ -551,6 +553,16 @@ dependencies = [
  "decsat-dsp",
  "num-complex",
  "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "decsat-gse"
+version = "1.9.0"
+source = "git+https://github.com/CasualArclamp/DecSAT?tag=v1.9.0#86c97e06a8d87f0661c6f357599f7b3488cbb3da"
+dependencies = [
+ "decsat-core",
+ "decsat-ip",
  "thiserror 2.0.21",
 ]
 
@@ -869,7 +881,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2307,7 +2319,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3173,7 +3185,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

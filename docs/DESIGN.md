@@ -186,4 +186,9 @@ EBSpro with "Raw data handling" on (Streaming Control menu): input about 39 Mbit
 
 An EBSpro recording in raw mode (111 MB, 12281.742 V) has the same fault: 40 % of the bytes repeat the byte before, and only 487 frame headers chain to the next frame. So EBSpro gets the same damaged bytes.
 
-Result: the USB bridge of the 5927 does not give clean generic-stream data, with our settings or with EBSpro's. GSE needs another source, for example an STiD135 card (BBFRAMEs in TS on PID 270) or I/Q from an SDR into DecSAT. `init()` now writes back the TS output registers that these tests change.
+Result (corrected): the bytes are not clean, but the IP still decodes. The rate argument was wrong: the carrier is ACM, and EBSpro's bit rate is for one MODCOD only.
+
+- `examples/gse_file.rs` finds BBFRAMEs by their BBHEADER CRC-8 and gives each one to DecSAT's `GseIp`, one decoder for all ISIs. The blind IPv4 search then finds the packets.
+- EBSpro recording (111 MB): 27896 frames, 21083 IP packets.
+- Our 3 s capture with EBSpro's raw values (`PDELCTRL2` = `0xA1`, `TSDLYSET` = `00 78 C0`, `EMBINDVB` off): 4752 frames, 7532 IP packets (about 2500/s). tshark reads the pcap: mostly UDP to tunnel ports 18223 and 18005 (encrypted payload), plus SAP, QUIC, DNS and ICMP.
+- With one `GseIp` for each ISI, a short capture gives 0 IP: the frames spread over too many ISIs for the blind search to start.

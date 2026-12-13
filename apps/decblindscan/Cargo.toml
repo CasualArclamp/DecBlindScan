@@ -19,6 +19,8 @@ dbs-tbs = { path = "../../crates/dbs-tbs" }
 decsat-ts = { git = "https://github.com/CasualArclamp/DecSAT", tag = "v1.9.0" }
 decsat-video = { git = "https://github.com/CasualArclamp/DecSAT", tag = "v1.9.0" }
 decsat-audio = { git = "https://github.com/CasualArclamp/DecSAT", tag = "v1.9.0" }
+decsat-gse = { git = "https://github.com/CasualArclamp/DecSAT", tag = "v1.9.0" }
+decsat-ip = { git = "https://github.com/CasualArclamp/DecSAT", tag = "v1.9.0" }
 # glow (OpenGL) instead of wgpu, as in DecSAT: enough for tables and 2-D plots.
 eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 egui_extras = "0.36"
