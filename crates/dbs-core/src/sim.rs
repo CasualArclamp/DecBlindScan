@@ -10,6 +10,8 @@ use crate::frontend::{BlindMode, Frontend, RfPoint, ScanEvent, ScanRange, Signal
 use crate::lnb::Lnb;
 
 pub struct SimFrontend {
+    /// State of the noise generator for the I/Q symbols.
+    seed: u64,
     sky: Vec<Carrier>,
     tuned: Option<Carrier>,
     /// Pause after each search step, so the GUI shows a scan in progress.
@@ -238,6 +240,7 @@ impl SimFrontend {
         Self {
             sky,
             tuned: None,
+            seed: 0x9E37_79B9_7F4A_7C15,
             step_delay,
             step_khz: 2_000,
         }
@@ -329,6 +332,52 @@ impl Frontend for SimFrontend {
             .tuned
             .as_ref()
             .map_or_else(SignalInfo::default, Self::status_of))
+    }
+
+    fn iq_symbols(&mut self, n: usize, _point: u8) -> Result<Vec<(i8, i8)>, String> {
+        let Some(c) = &self.tuned else {
+            return Err("no carrier is tuned".into());
+        };
+        let (m, snr) = (c.modulation, c.snr_db);
+        // Ideal points on a ring of radius 70, plus Gaussian noise for the SNR.
+        let sigma = 70.0 / (2.0 * 10f32.powf(snr / 10.0)).sqrt();
+        let mut rnd = || {
+            self.seed ^= self.seed << 13;
+            self.seed ^= self.seed >> 7;
+            self.seed ^= self.seed << 17;
+            (self.seed >> 11) as f32 / (1u64 << 53) as f32
+        };
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let (k, rings): (f32, &[(f32, u32, f32)]) = match m {
+                Modulation::Qpsk => (rnd(), &[(1.0, 4, 0.25)]),
+                Modulation::Psk8 => (rnd(), &[(1.0, 8, 0.0)]),
+                Modulation::Apsk16 => (rnd(), &[(0.38, 4, 0.25), (1.0, 12, 0.25)]),
+                Modulation::Apsk32 => (rnd(), &[(0.3, 4, 0.25), (0.6, 12, 0.25), (1.0, 16, 0.0)]),
+            };
+            let total: u32 = rings.iter().map(|r| r.1).sum();
+            let mut idx = (k * total as f32) as u32;
+            let mut point = (0.0, 0.0);
+            for &(r, cnt, off) in rings {
+                if idx < cnt {
+                    let a = (idx as f32 + off) * std::f32::consts::TAU / cnt as f32;
+                    point = (70.0 * r * a.cos(), 70.0 * r * a.sin());
+                    break;
+                }
+                idx -= cnt;
+            }
+            // Box-Muller.
+            let (u1, u2) = (rnd().max(1e-9), rnd());
+            let g = (-2.0 * u1.ln()).sqrt();
+            let (ni, nq) = (
+                g * (std::f32::consts::TAU * u2).cos(),
+                g * (std::f32::consts::TAU * u2).sin(),
+            );
+            let q = |v: f32| v.round().clamp(-128.0, 127.0) as i8;
+            out.push((q(point.0 + sigma * ni), q(point.1 + sigma * nq)));
+        }
+        thread::sleep(Duration::from_millis(12) * n as u32);
+        Ok(out)
     }
 
     fn rf_scan(

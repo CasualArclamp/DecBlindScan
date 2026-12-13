@@ -3,7 +3,7 @@
 //! call blocks, so the GUI sends jobs here and reads events back.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -49,6 +49,8 @@ pub enum Event {
         elapsed: Duration,
     },
     Signal(SignalInfo),
+    /// I/Q symbols of the tuned carrier.
+    Iq(Vec<(i8, i8)>),
     Error(String),
 }
 
@@ -57,6 +59,9 @@ pub struct Worker {
     pub events: Receiver<Event>,
     stop: Arc<AtomicBool>,
     busy: Arc<AtomicBool>,
+    /// Read I/Q symbols while a carrier is tuned (the I/Q tab is open).
+    iq_on: Arc<AtomicBool>,
+    iq_point: Arc<AtomicU8>,
 }
 
 impl Worker {
@@ -67,6 +72,9 @@ impl Worker {
         let stop = Arc::new(AtomicBool::new(false));
         let busy = Arc::new(AtomicBool::new(false));
         let (stop2, busy2) = (stop.clone(), busy.clone());
+        let iq_on = Arc::new(AtomicBool::new(false));
+        let iq_point = Arc::new(AtomicU8::new(1));
+        let (iq_on2, iq_point2) = (iq_on.clone(), iq_point.clone());
         thread::Builder::new()
             .name("tuner".into())
             .spawn(move || {
@@ -75,16 +83,31 @@ impl Worker {
                     repaint();
                     ok
                 };
-                // While a carrier is tuned, poll its status about twice a second.
+                // While a carrier is tuned, poll its status about twice a second,
+                // and read I/Q symbols in between when the I/Q tab asks for them.
                 let mut tuned = false;
+                let mut last_signal = Instant::now();
                 loop {
-                    let job = match job_rx.recv_timeout(Duration::from_millis(500)) {
+                    let iq = tuned && iq_on2.load(Ordering::Relaxed);
+                    let wait = if iq { 1 } else { 500 };
+                    let job = match job_rx.recv_timeout(Duration::from_millis(wait)) {
                         Ok(job) => job,
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                            if tuned {
+                            if tuned && last_signal.elapsed() >= Duration::from_millis(480) {
+                                last_signal = Instant::now();
                                 match fe.signal() {
                                     Ok(s) => send(Event::Signal(s)),
                                     Err(e) => send(Event::Error(e)),
+                                };
+                            }
+                            if iq {
+                                // 8 symbols: about 100 ms on the 5927.
+                                match fe.iq_symbols(8, iq_point2.load(Ordering::Relaxed)) {
+                                    Ok(v) => send(Event::Iq(v)),
+                                    Err(e) => {
+                                        iq_on2.store(false, Ordering::Relaxed);
+                                        send(Event::Error(e))
+                                    }
                                 };
                             }
                             continue;
@@ -190,11 +213,19 @@ impl Worker {
             events,
             stop,
             busy,
+            iq_on,
+            iq_point,
         }
     }
 
     pub fn send(&self, job: Job) {
         let _ = self.jobs.send(job);
+    }
+
+    /// Read I/Q symbols (true) or stop (false).
+    pub fn set_iq(&self, on: bool, point: u8) {
+        self.iq_point.store(point, Ordering::Relaxed);
+        self.iq_on.store(on, Ordering::Relaxed);
     }
 
     pub fn stop(&self) {

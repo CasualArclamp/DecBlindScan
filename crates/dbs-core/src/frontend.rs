@@ -119,6 +119,13 @@ pub trait Frontend: Send {
     /// The current status of the tuned carrier.
     fn signal(&mut self) -> Result<SignalInfo, String>;
 
+    /// Read up to `n` I/Q symbols of the tuned carrier (signed 8-bit I and Q).
+    /// `point` picks where in the demodulator the symbols come from; the
+    /// meaning depends on the receiver.
+    fn iq_symbols(&mut self, _n: usize, _point: u8) -> Result<Vec<(i8, i8)>, String> {
+        Err("this receiver gives no I/Q symbols".into())
+    }
+
     /// Sweep one range in RF steps and report a level for each step.
     /// Stop early when `point` returns `false`.
     fn rf_scan(

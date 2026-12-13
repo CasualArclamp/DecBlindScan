@@ -7,6 +7,7 @@
 
 mod app;
 mod discover;
+mod iqview;
 mod rfscan;
 mod shot;
 mod theme;
@@ -14,7 +15,7 @@ mod worker;
 
 use std::path::PathBuf;
 
-const USAGE: &str = "decblindscan [--device sim|tbs] [--start] [--tune] [--rfscan] [--mode1] [--screenshot OUT.png] [--after SECS]";
+const USAGE: &str = "decblindscan [--device sim|tbs] [--start] [--tune] [--rfscan] [--mode1] [--iq] [--screenshot OUT.png] [--after SECS]";
 
 fn main() -> eframe::Result {
     let mut screenshot = None;
@@ -23,6 +24,7 @@ fn main() -> eframe::Result {
     let mut tune = false;
     let mut rfscan = false;
     let mut mode1 = false;
+    let mut iq = false;
     let mut device = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -31,6 +33,7 @@ fn main() -> eframe::Result {
             "--tune" => tune = true,
             "--rfscan" => rfscan = true,
             "--mode1" => mode1 = true,
+            "--iq" => iq = true,
             "--device" => device = args.next(),
             "--screenshot" => screenshot = args.next().map(PathBuf::from),
             "--after" => after = args.next().and_then(|s| s.parse::<f64>().ok()),
@@ -62,6 +65,7 @@ fn main() -> eframe::Result {
                     tune,
                     rfscan,
                     mode1,
+                    iq,
                 },
             )))
         }),

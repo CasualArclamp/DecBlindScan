@@ -38,6 +38,8 @@ const POWER_TARGET: f32 = 145.0;
 /// STV0910 master clock (SFRINIT 0x0E38 = 7498 kS/s in the EBSpro lock dump).
 const MCLK: f64 = 135e6;
 // Demod path 2 registers (docs/research/tbs-bda-and-stv0910.md, section 4.4).
+const IQCONST: u16 = 0xF200;
+const ISYMB: u16 = 0xF202;
 const DEMOD: u16 = 0xF210;
 const DMDMODCOD: u16 = 0xF211;
 const DSTATUS: u16 = 0xF212;
@@ -138,6 +140,8 @@ pub struct Tbs5927 {
     tuned: Option<Carrier>,
     /// The LNB supply and tone that are on now (polarisation, 22 kHz).
     lnb_state: Option<(Pol, bool)>,
+    /// The `IQSYMB_SEL` value in `IQCONST` now.
+    iq_point: Option<u8>,
 }
 
 impl Drop for Tbs5927 {
@@ -161,6 +165,7 @@ impl Tbs5927 {
             q: Qbox::open(PID)?,
             tuned: None,
             lnb_state: None,
+            iq_point: None,
         })
     }
 
@@ -755,6 +760,24 @@ impl Frontend for Tbs5927 {
             ber: 0.0,
             ts_bitrate: if locked { ts_bitrate } else { 0.0 },
         })
+    }
+
+    fn iq_symbols(&mut self, n: usize, point: u8) -> Result<Vec<(i8, i8)>, String> {
+        if self.tuned.is_none() {
+            return Err("no carrier is tuned".into());
+        }
+        if self.iq_point != Some(point) {
+            // IQCONST: CONSTEL_SELECT (bits 6:5) = 0, IQSYMB_SEL (bits 4:0) = point.
+            self.w(IQCONST, point & 0x1F).map_err(err)?;
+            self.iq_point = Some(point);
+        }
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            // ISYMB and QSYMB in one read: one symbol for each I2C call.
+            let b = self.r16(ISYMB).map_err(err)?;
+            out.push((b[0] as i8, b[1] as i8));
+        }
+        Ok(out)
     }
 
     fn rf_scan(

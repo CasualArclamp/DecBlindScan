@@ -9,6 +9,7 @@ use dbs_core::{BlindMode, Frontend, Lnb, Pol, ScanRange, SignalInfo};
 use eframe::egui::{self, Color32, RichText};
 
 use crate::discover::{self, Discover};
+use crate::iqview::{self, IqView};
 use crate::rfscan::{self, RfScan};
 use crate::shot::Shot;
 use crate::theme;
@@ -19,6 +20,7 @@ enum Tab {
     Satellite,
     Discover,
     RfScan,
+    Iq,
     Log,
 }
 
@@ -39,6 +41,8 @@ pub struct Start {
     pub rfscan: bool,
     /// Blindscan 1 instead of Blindscan 2.
     pub mode1: bool,
+    /// Open the I/Q tab (with `--tune`: after the tune).
+    pub iq: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +95,10 @@ pub struct App {
     tab: Tab,
     discover: Discover,
     rf: RfScan,
+    iq: IqView,
+    tuned_carrier: Option<dbs_core::Carrier>,
+    /// `--iq`: open the I/Q tab when a tune starts.
+    iq_after_tune: bool,
     blind_mode: BlindMode,
     rf_scanning: Option<ScanState>,
     log: Vec<String>,
@@ -230,6 +238,9 @@ impl App {
             },
             discover: Discover::default(),
             rf: RfScan::default(),
+            iq: IqView::default(),
+            tuned_carrier: None,
+            iq_after_tune: start.iq,
             blind_mode: if start.mode1 {
                 BlindMode::Frequencies
             } else {
@@ -266,6 +277,7 @@ impl App {
                 self.dev = d;
                 self.signal = None;
                 self.tuned_name = None;
+                self.tuned_carrier = None;
                 self.log(format!("Device: {}", self.device));
             }
             Err(e) => {
@@ -284,6 +296,7 @@ impl App {
         self.rf.clear();
         self.signal = None;
         self.tuned_name = None;
+        self.tuned_carrier = None;
         self.rf_scanning = Some(ScanState {
             started: Instant::now(),
             ranges: ranges.clone(),
@@ -322,6 +335,7 @@ impl App {
         self.discover.clear();
         self.signal = None;
         self.tuned_name = None;
+        self.tuned_carrier = None;
         self.scanning = Some(ScanState {
             started: Instant::now(),
             ranges: ranges.clone(),
@@ -342,6 +356,11 @@ impl App {
         let carrier = self.discover.carriers[i].clone();
         self.discover.selected = Some(i);
         self.tuned_name = Some(carrier.short_name());
+        self.tuned_carrier = Some(carrier.clone());
+        self.iq.clear();
+        if self.iq_after_tune {
+            self.tab = Tab::Iq;
+        }
         self.signal = None;
         self.worker.send(Job::Tune {
             lnb: self.lnb,
@@ -405,6 +424,7 @@ impl App {
                     self.log(line);
                 }
                 Event::Signal(s) => self.signal = Some(s),
+                Event::Iq(v) => self.iq.push(&v),
                 Event::Error(e) => {
                     self.output = format!("Error: {e}");
                     self.log(format!("Error: {e}"));
@@ -464,6 +484,7 @@ impl App {
                 (Tab::Satellite, format!("Satellite ({})", self.satellite)),
                 (Tab::Discover, format!("Discover ({n})")),
                 (Tab::RfScan, "RF Scan".to_string()),
+                (Tab::Iq, "I/Q".to_string()),
                 (Tab::Log, format!("Log ({})", self.log.len())),
             ];
             for (tab, label) in tabs {
@@ -800,6 +821,12 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         self.drain_events();
+        // Read I/Q symbols only while the I/Q tab shows a locked carrier.
+        let iq_on = self.tab == Tab::Iq && self.signal.is_some_and(|s| s.locked);
+        self.worker.set_iq(iq_on, self.iq.point);
+        if iq_on {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         if self.scanning.is_some() || self.rf_scanning.is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -823,6 +850,12 @@ impl eframe::App for App {
             }
             Tab::Satellite => self.satellite_tab(ui),
             Tab::RfScan => self.rf_tab(ui),
+            Tab::Iq => {
+                let c = self.tuned_carrier.clone();
+                if let iqview::Action::Point(p) = self.iq.ui(ui, c.as_ref(), self.signal) {
+                    self.worker.set_iq(true, p);
+                }
+            }
             Tab::Log => {
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)

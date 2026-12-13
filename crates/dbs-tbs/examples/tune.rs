@@ -11,7 +11,11 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let f: f64 = a.first().and_then(|s| s.parse().ok()).unwrap_or(12_554.561);
     let sr: u32 = a.get(1).and_then(|s| s.parse().ok()).unwrap_or(7_499);
-    let pol = if a.get(2).is_some_and(|s| s.eq_ignore_ascii_case("h")) { Pol::H } else { Pol::V };
+    let pol = if a.get(2).is_some_and(|s| s.eq_ignore_ascii_case("h")) {
+        Pol::H
+    } else {
+        Pol::V
+    };
     let secs: u32 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(10);
     // Any carrier works as a template; only frequency, polarisation and SR matter.
     let mut c = SimFrontend::default().sky()[0].clone();
@@ -28,7 +32,11 @@ fn main() {
         let s = fe.signal().unwrap();
         println!(
             "lock {} SNR {:.1} dB margin {:.1} dB level {:.0} dBm {:.3} Mbit/s",
-            s.locked, s.snr_db, s.margin_db, s.rf_level_dbm, s.ts_bitrate / 1e6
+            s.locked,
+            s.snr_db,
+            s.margin_db,
+            s.rf_level_dbm,
+            s.ts_bitrate / 1e6
         );
     }
 }
