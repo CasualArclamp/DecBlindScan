@@ -16,6 +16,8 @@
   4. I/Q: demodulator symbols only. The receiver gives no baseband samples, so there is no waterfall. **Done.**
   5. PSI tree and built-in playback (DecSAT `decsat-video`, `decsat-ts`, `decsat-audio`).
   6. GSE IP decoding (DecSAT `decsat-gse`, `decsat-ip`). The 49 MS/s MIS/ACM carriers show MATYPE TS/GS = 01 (generic continuous): most likely GSE. The 5927 must then give BBFRAMEs, not TS.
+     - Live to Wireshark: pcap (LINKTYPE_RAW) into Wireshark's standard input, as DecSAT does (`decsat_ip::pcap::PcapWriter`).
+     - A dedicated IP tab: DNS names (`decsat_ip::dns`), SIP calls (`decsat_ip::ed137` SIP reader), and other useful traffic (top talkers, multicast groups, HTTP hosts, TLS server names).
   7. Linux DVB back end, DiSEqC.
 
 ## Hardware facts
