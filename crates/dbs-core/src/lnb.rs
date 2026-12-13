@@ -1,6 +1,47 @@
 // made by CasualArclamp
 //! Universal LNB arithmetic: RF to IF, the 22 kHz band switch, and C band inversion.
 
+/// The switch in front of the LNB (EN 50017 / Eutelsat DiSEqC 1.0, 1.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Diseqc {
+    /// No switch: nothing is sent.
+    #[default]
+    None,
+    /// DiSEqC 1.0 committed switch, port 1-4 (A-D).
+    Committed(u8),
+    /// DiSEqC 1.1 uncommitted switch, port 1-16.
+    Uncommitted(u8),
+    /// Mini DiSEqC: tone burst A (false) or B (true).
+    ToneBurst(bool),
+}
+
+impl Diseqc {
+    /// The DiSEqC message for this port, polarisation and band: framing
+    /// `E0` (master, no reply), address `10` (any LNB or switch), then
+    /// command `38` (committed) or `39` (uncommitted) with `F0 | bits`.
+    /// Committed bits: 0 = high band, 1 = horizontal, 2-3 = port.
+    pub fn message(self, horizontal: bool, high_band: bool) -> Option<[u8; 4]> {
+        match self {
+            Diseqc::Committed(p) => {
+                let p = p.clamp(1, 4) - 1;
+                let bits = (p << 2) | (u8::from(horizontal) << 1) | u8::from(high_band);
+                Some([0xE0, 0x10, 0x38, 0xF0 | bits])
+            }
+            Diseqc::Uncommitted(p) => Some([0xE0, 0x10, 0x39, 0xF0 | (p.clamp(1, 16) - 1)]),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Diseqc::None => "none".into(),
+            Diseqc::Committed(p) => format!("1.0 port {p}"),
+            Diseqc::Uncommitted(p) => format!("1.1 port {p}"),
+            Diseqc::ToneBurst(b) => format!("tone burst {}", if b { "B" } else { "A" }),
+        }
+    }
+}
+
 /// LNB local oscillators, all in kHz. A single-LO LNB has `lof_high == lof_low`
 /// and `switch_khz == 0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,6 +50,8 @@ pub struct Lnb {
     pub lof_high_khz: u32,
     /// RF frequency at and above which the high LO (22 kHz on) is used.
     pub switch_khz: u32,
+    /// The switch port for this LNB.
+    pub diseqc: Diseqc,
 }
 
 /// The IF limits of the TBS 5927 tuner input (StreamReader log: "Allowed IF Freq 950-2150 Mhz").
@@ -31,6 +74,7 @@ impl Default for Lnb {
             lof_low_khz: 9_750_000,
             lof_high_khz: 10_600_000,
             switch_khz: 11_700_000,
+            diseqc: Diseqc::None,
         }
     }
 }
@@ -42,6 +86,7 @@ impl Lnb {
             lof_low_khz: lof_khz,
             lof_high_khz: lof_khz,
             switch_khz: 0,
+            diseqc: Diseqc::None,
         }
     }
 
@@ -86,6 +131,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn diseqc_messages() {
+        // Port 1, vertical, high band: E0 10 38 F1. Port 4, H, low: FE.
+        assert_eq!(
+            Diseqc::Committed(1).message(false, true),
+            Some([0xE0, 0x10, 0x38, 0xF1])
+        );
+        assert_eq!(
+            Diseqc::Committed(4).message(true, false),
+            Some([0xE0, 0x10, 0x38, 0xFE])
+        );
+        assert_eq!(
+            Diseqc::Uncommitted(16).message(false, false),
+            Some([0xE0, 0x10, 0x39, 0xFF])
+        );
+        assert_eq!(Diseqc::ToneBurst(true).message(false, false), None);
+    }
+
+    #[test]
     fn single_lo_10600() {
         let lnb = Lnb::single(10_600_000);
         let t = lnb.tune(12_527_619);
@@ -112,6 +175,7 @@ mod tests {
             lof_low_khz: 5_150_000,
             lof_high_khz: 5_150_000,
             switch_khz: 0,
+            diseqc: Diseqc::None,
         };
         let t = lnb.tune(3_800_000);
         assert_eq!((t.if_khz, t.tone_22k, t.inverted), (1_350_000, false, true));

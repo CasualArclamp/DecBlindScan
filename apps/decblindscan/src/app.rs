@@ -49,6 +49,10 @@ pub struct Start {
     pub player: bool,
     /// Open the IP tab (with `--tune`: after the tune).
     pub ip: bool,
+    /// The switch port at start (`--diseqc`).
+    pub diseqc: dbs_core::Diseqc,
+    /// Show the Satellite tab at start (`--satellite`).
+    pub satellite_tab: bool,
     /// The row (sorted by frequency) that `--tune` tunes.
     pub tune_index: usize,
 }
@@ -216,7 +220,10 @@ impl App {
         let c2 = ctx.clone();
         let worker = Worker::start(fe, move || c2.request_repaint());
         // A universal LNB, high band (LO 10600 MHz, 22 kHz on): the owner's dish.
-        let lnb = Lnb::default();
+        let lnb = Lnb {
+            diseqc: start.diseqc,
+            ..Lnb::default()
+        };
         let (lo, hi) = (lnb.switch_khz, lnb.rf_span_khz().1);
         let mut app = Self {
             worker,
@@ -274,6 +281,9 @@ impl App {
             tune_index: start.tune_index,
             shot,
         };
+        if start.satellite_tab {
+            app.tab = Tab::Satellite;
+        }
         if start.scan {
             app.start_scan();
         }
@@ -593,15 +603,20 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("LNB");
             let single = self.lnb.is_single();
+            let diseqc = self.lnb.diseqc;
             if ui.selectable_label(single, "Single LO").clicked() && !single {
                 self.lnb = Lnb::single(self.lnb.lof_high_khz);
+                self.lnb.diseqc = diseqc;
             }
             if ui
                 .selectable_label(!single, "Universal (22 kHz switch)")
                 .clicked()
                 && single
             {
-                self.lnb = Lnb::default();
+                self.lnb = Lnb {
+                    diseqc,
+                    ..Lnb::default()
+                };
             }
         });
         if self.lnb.is_single() {
@@ -616,7 +631,10 @@ impl App {
                     )
                     .changed()
                 {
-                    self.lnb = Lnb::single((v * 1000.0).round() as u32);
+                    self.lnb = Lnb {
+                        diseqc: self.lnb.diseqc,
+                        ..Lnb::single((v * 1000.0).round() as u32)
+                    };
                 }
                 let (lo, hi) = self.lnb.rf_span_khz();
                 ui.label(
@@ -627,7 +645,55 @@ impl App {
         } else {
             self.universal_grid(ui);
         }
+        self.diseqc_row(ui);
         self.range_list(ui);
+    }
+
+    /// Layout A: one combo for the switch in front of the LNB, and a Test
+    /// button that tunes the last carrier again through the chosen port.
+    fn diseqc_row(&mut self, ui: &mut egui::Ui) {
+        use dbs_core::Diseqc;
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label("DiSEqC");
+            let mut d = self.lnb.diseqc;
+            egui::ComboBox::from_id_salt("diseqc")
+                .selected_text(d.label())
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    let mut item = |ui: &mut egui::Ui, v: Diseqc| {
+                        ui.selectable_value(&mut d, v, v.label());
+                    };
+                    item(ui, Diseqc::None);
+                    for p in 1..=4 {
+                        item(ui, Diseqc::Committed(p));
+                    }
+                    for p in 1..=16 {
+                        item(ui, Diseqc::Uncommitted(p));
+                    }
+                    item(ui, Diseqc::ToneBurst(false));
+                    item(ui, Diseqc::ToneBurst(true));
+                });
+            self.lnb.diseqc = d;
+            let can = self.tuned_carrier.is_some() && !self.worker.busy();
+            if ui
+                .add_enabled(can, egui::Button::new("Test"))
+                .on_hover_text("Tune the last carrier again through this port")
+                .on_disabled_hover_text("Tune a carrier first (Discover tab)")
+                .clicked()
+                && let Some(c) = self.tuned_carrier.clone()
+            {
+                self.signal = None;
+                self.worker.send(Job::Tune {
+                    lnb: self.lnb,
+                    carrier: c,
+                });
+            }
+            ui.label(
+                RichText::new("1.0: ports 1-4 (A-D) · 1.1: ports 1-16 · tone burst: A/B")
+                    .color(theme::MUTED),
+            );
+        });
     }
 
     fn universal_grid(&mut self, ui: &mut egui::Ui) {

@@ -192,7 +192,7 @@ impl PlayerView {
             },
         );
         ui.separator();
-        self.pid_table(ui);
+        self.pid_table(ui, sh);
     }
 
     fn side(&mut self, ui: &mut egui::Ui, sh: &TsShared) {
@@ -354,7 +354,7 @@ impl PlayerView {
         }
     }
 
-    fn pid_table(&self, ui: &mut egui::Ui) {
+    fn pid_table(&mut self, ui: &mut egui::Ui, sh: &TsShared) {
         let total = self.report.rate_bps.max(1.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("PIDs").color(theme::ACCENT));
@@ -371,6 +371,18 @@ impl PlayerView {
                 .monospace()
                 .color(theme::MUTED),
             );
+            if ui
+                .small_button("Reset")
+                .on_hover_text(
+                    "Clear the PID counts: PIDs that stopped (ghosts) go away, \
+                     CC and other errors start again from 0",
+                )
+                .clicked()
+            {
+                let mut a = sh.analyser.lock().unwrap();
+                a.pids.clear();
+                self.report = a.report();
+            }
         });
         TableBuilder::new(ui)
             .id_salt("pids")

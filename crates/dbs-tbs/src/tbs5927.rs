@@ -190,19 +190,64 @@ const MATSTR1: u16 = 0xF360;
 /// P2_NBITER_NF1..SF27: LDPC iterations, 100 for each MODCOD in the lock dump.
 const NBITER: std::ops::RangeInclusive<u16> = 0xFAC0..=0xFAF3;
 
-/// True when a TBS 5927 tuner filter is present.
+/// The TBS USB vendor id in a device path.
+const VID: &str = "vid_734c";
+/// STV0910 `MID` register and its value (cut 2: 0x51, read on the 5927).
+const MID: u16 = 0xF100;
+const MID_STV0910: u8 = 0x51;
+
+/// The TBS tuner filters, the 5927 first. A 5927 SE or another TBS box
+/// with an STV0910 can have a different product id.
+fn tbs_tuners() -> Vec<String> {
+    let mut v: Vec<String> = ks::interfaces(&ks::KSCATEGORY_BDA_NETWORK_TUNER)
+        .into_iter()
+        .filter(|p| p.to_ascii_lowercase().contains(VID))
+        .collect();
+    v.sort_by_key(|p| !p.to_ascii_lowercase().contains(PID));
+    v
+}
+
+/// "vid_734c&pid_xxxx" of a device path: the same key is in the path of
+/// each filter of that box.
+fn device_key(path: &str) -> String {
+    let p = path.to_ascii_lowercase();
+    let i = p.find(VID).unwrap_or(0);
+    p[i..].chars().take(VID.len() + 9).collect()
+}
+
+/// Open the first TBS tuner with an STV0910 demod (a 5927 without a check).
+fn find_device() -> io::Result<(Qbox, String)> {
+    for path in tbs_tuners() {
+        let Ok(q) = Qbox::open_path(&path) else {
+            continue;
+        };
+        let key = device_key(&path);
+        if key.ends_with(PID)
+            || q.read_reg(crate::qbox::STV0910_ADDR, MID).ok() == Some(MID_STV0910)
+        {
+            return Ok((q, key));
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "no TBS 5927 (or other TBS STV0910 box) was found",
+    ))
+}
+
+/// True when a TBS tuner filter is present (a 5927, a 5927 SE or another
+/// TBS USB box; `open` checks for the STV0910).
 pub fn present() -> bool {
-    ks::interfaces(&ks::KSCATEGORY_BDA_NETWORK_TUNER)
-        .iter()
-        .any(|p| p.to_ascii_lowercase().contains(PID))
+    !tbs_tuners().is_empty()
 }
 
 pub struct Tbs5927 {
     q: Qbox,
+    /// "vid_734c&pid_xxxx" of the open box.
+    key: String,
     /// The carrier that `tune` locked, for `signal`.
     tuned: Option<Carrier>,
     /// The LNB supply and tone that are on now (polarisation, 22 kHz).
-    lnb_state: Option<(Pol, bool)>,
+    lnb_state: Option<(Pol, bool, dbs_core::Diseqc)>,
     /// The `IQSYMB_SEL` value in `IQCONST` now.
     iq_point: Option<u8>,
 }
@@ -224,8 +269,10 @@ fn err(e: io::Error) -> String {
 
 impl Tbs5927 {
     pub fn open() -> io::Result<Self> {
+        let (q, key) = find_device()?;
         Ok(Self {
-            q: Qbox::open(PID)?,
+            q,
+            key,
             tuned: None,
             lnb_state: None,
             iq_point: None,
@@ -635,11 +682,39 @@ impl Tbs5927 {
     /// LNB supply and tone. The commands go out every time: the driver
     /// turns the LNB off when the stream pins stop, so `lnb_state` can be
     /// wrong. A change needs 300 ms to settle.
-    fn set_lnb(&mut self, pol: Pol, tone: bool) -> io::Result<()> {
+    ///
+    /// With a switch (`lnb.diseqc`), a change also sends the switch command:
+    /// tone off, message, tone burst, then the band tone, with 20 ms gaps
+    /// (DiSEqC bus timing: at least 15 ms between parts).
+    fn set_lnb(&mut self, lnb: &Lnb, pol: Pol, tone: bool) -> io::Result<()> {
+        let state = (pol, tone, lnb.diseqc);
+        let changed = self.lnb_state != Some(state);
         self.lnb_for(pol)?;
+        if changed && lnb.diseqc != dbs_core::Diseqc::None {
+            let gap = || thread::sleep(Duration::from_millis(20));
+            self.q.set_22k(false)?;
+            // A switch that was without power needs time to start.
+            thread::sleep(Duration::from_millis(if self.lnb_state.is_none() {
+                300
+            } else {
+                20
+            }));
+            let horizontal = matches!(pol, Pol::H | Pol::L);
+            if let Some(m) = lnb.diseqc.message(horizontal, tone) {
+                self.q.diseqc(&m)?;
+                gap();
+                // A second copy for cascaded switches and slow receivers.
+                self.q.diseqc(&m)?;
+                gap();
+            }
+            if let dbs_core::Diseqc::ToneBurst(b) = lnb.diseqc {
+                self.q.tone_burst(b)?;
+                gap();
+            }
+        }
         self.q.set_22k(tone)?;
-        if self.lnb_state != Some((pol, tone)) {
-            self.lnb_state = Some((pol, tone));
+        if changed {
+            self.lnb_state = Some(state);
             thread::sleep(Duration::from_millis(300));
         }
         Ok(())
@@ -719,7 +794,11 @@ pub fn level(agciqin: u16, poweri: u8) -> f32 {
 
 impl Frontend for Tbs5927 {
     fn name(&self) -> String {
-        "TBS 5927 USB DVB-S2 Tuner".into()
+        if self.key.ends_with(PID) {
+            "TBS 5927 USB DVB-S2 Tuner".into()
+        } else {
+            format!("TBS STV0910 USB tuner ({})", self.key.replace('&', " "))
+        }
     }
 
     fn blind_scan(
@@ -739,7 +818,7 @@ impl Frontend for Tbs5927 {
             ));
         };
         self.tuned = None;
-        self.set_lnb(range.pol, tone).map_err(err)?;
+        self.set_lnb(lnb, range.pol, tone).map_err(err)?;
         let (saved, agc1cn) = match self.sweep_begin() {
             Ok(v) => v,
             Err(e) => {
@@ -770,7 +849,7 @@ impl Frontend for Tbs5927 {
                 carrier.freq_mhz()
             ));
         }
-        self.set_lnb(carrier.pol, t.tone_22k).map_err(err)?;
+        self.set_lnb(lnb, carrier.pol, t.tone_22k).map_err(err)?;
         let (saved, _) = self.sweep_begin()?;
         let mut regs = saved;
         let sr = f64::from(carrier.symbol_rate);
@@ -883,11 +962,12 @@ impl Frontend for Tbs5927 {
         if self.tuned.is_none() {
             return Err("no carrier is tuned".into());
         }
+        let key = self.key.clone();
         let find = |cat| {
             ks::interfaces(&cat)
                 .into_iter()
-                .find(|p| p.to_ascii_lowercase().contains(PID))
-                .ok_or_else(|| format!("no {PID} filter"))
+                .find(|p| p.to_ascii_lowercase().contains(&key))
+                .ok_or_else(|| format!("no {key} filter"))
         };
         let tuner = KsFilter::open(&find(ks::KSCATEGORY_BDA_NETWORK_TUNER)?).map_err(err)?;
         let recv = KsFilter::open(&find(ks::KSCATEGORY_BDA_RECEIVER_COMPONENT)?).map_err(err)?;
@@ -919,7 +999,7 @@ impl Frontend for Tbs5927 {
         }
         self.tuned = None;
         let mut tone = steps[0].2;
-        self.set_lnb(range.pol, tone).map_err(err)?;
+        self.set_lnb(lnb, range.pol, tone).map_err(err)?;
         let (saved, agc1cn) = match self.sweep_begin() {
             Ok(v) => v,
             Err(e) => {
@@ -965,5 +1045,18 @@ mod tests {
         assert!(level(1_000, 140) > 0.0);
         assert!(level(0, 120) < 0.0);
         assert!(level(0, 90) < level(0, 120));
+    }
+}
+
+#[cfg(test)]
+mod device_tests {
+    #[test]
+    fn device_key_of_paths() {
+        let p = r"\\?\usb#vid_734c&pid_5927#8&1fb63bb6&0&12#{71985f48}\{b45b}";
+        assert_eq!(super::device_key(p), "vid_734c&pid_5927");
+        assert_eq!(
+            super::device_key(r"\\?\USB#VID_734C&PID_5928#x"),
+            "vid_734c&pid_5928"
+        );
     }
 }

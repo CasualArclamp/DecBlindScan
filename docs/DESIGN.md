@@ -207,3 +207,21 @@ Result (corrected): the bytes are not clean, but the IP still decodes. The rate 
 - The simulator plays a raw capture: set `DBS_SIM_RAW` to its path. `--ip` opens the tab after the tune.
 - Check on the 5927 (12344 V, 49089 kS/s): 1643 frames/s, 2244 IP packets/s, 16.8 Mbit/s IP, 285 flows, DNS names. Not checked: the Wireshark button with the device (it starts Wireshark), SIP and SAP (none on these carriers).
 
+## DiSEqC (milestone 7, 2026-12-13)
+
+- `Lnb::diseqc` (`dbs_core::Diseqc`): none, 1.0 committed port 1-4, 1.1 uncommitted port 1-16, tone burst A or B. Scan, RF scan and tune all use it.
+- Message: `E0 10 38 F0|bits` (committed; bits: 0 high band, 1 horizontal, 2-3 port) or `E0 10 39 F0|port-1` (uncommitted).
+- The 5927 sends it with `TBSACCESS` (QBOX property 18), mode 1: message at byte 16, length at byte 144 (AltBDA2 `TBS_ACCESS_STRUCT`). Tone burst: mode 2 with value 2 (A) or 3 (B).
+- Order at a change: supply, tone off, wait (300 ms when the supply was off, else 20 ms), message two times with 20 ms gaps, tone burst, band tone, 300 ms.
+- GUI: layout A, a DiSEqC combo and a **Test** button (tune the last carrier again) under the LNB settings. Start flag: `--diseqc c1-c4|u1-u16|a|b`, `--satellite`.
+- Check (a 1.0 switch, dish on port 1, nothing on port 2): `diseqc_probe` locks on port 1 each time and never on port 2, over five changes. GUI blind scan: 0 carriers on port 2, 5 on port 1. Not checked: 1.1 and tone burst (no such switch here).
+
+## Device search
+
+- `Tbs5927::open` takes the first TBS tuner filter (`vid_734c`) that is a 5927 (`pid_5927`) or that has an STV0910 (`MID` `0xF100` = `0x51`). So a 5927 SE with another product id also opens. The stream pins use the filters with the same `vid_734c&pid_xxxx`.
+- Not checked: a real 5927 SE.
+
+## Player: PID reset
+
+- **Reset** next to the PID totals clears the PID counts in the analyser. PIDs that stopped (ghosts) go away, and the CC and other error counts start again from 0. The services stay.
+

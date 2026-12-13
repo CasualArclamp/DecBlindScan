@@ -54,6 +54,13 @@ impl Qbox {
         })
     }
 
+    /// Open the tuner filter at this device path.
+    pub fn open_path(path: &str) -> io::Result<Self> {
+        Ok(Self {
+            filter: KsFilter::open(path)?,
+        })
+    }
+
     fn i2c(&self, chip: u8, write: &[u8], read: &mut [u8]) -> io::Result<()> {
         self.i2c_flags(chip, write, read, KSPROPERTY_TYPE_GET)
     }
@@ -135,6 +142,26 @@ impl Qbox {
             flags: KSPROPERTY_TYPE_SET,
         };
         self.filter.ioctl(ks::as_bytes(&req), &mut s).map(|_| ())
+    }
+
+    /// Send one DiSEqC message (TBSACCESS mode 1: message at offset 16,
+    /// its length at offset 144; AltBDA2 `TBS_ACCESS_STRUCT`).
+    pub fn diseqc(&self, msg: &[u8]) -> io::Result<()> {
+        let mut s = [0u8; 536];
+        s[0..4].copy_from_slice(&1u32.to_le_bytes());
+        s[16..16 + msg.len()].copy_from_slice(msg);
+        s[144..148].copy_from_slice(&(msg.len() as u32).to_le_bytes());
+        let req = KsProperty {
+            set: QBOX_SET,
+            id: ID_TBS_ACCESS,
+            flags: KSPROPERTY_TYPE_SET,
+        };
+        self.filter.ioctl(ks::as_bytes(&req), &mut s).map(|_| ())
+    }
+
+    /// Mini DiSEqC tone burst: A (unmodulated, 22K mode 2) or B (modulated, 3).
+    pub fn tone_burst(&self, b: bool) -> io::Result<()> {
+        self.tbs_access(2, if b { 3 } else { 2 }, 0)
     }
 
     /// LNB supply: `None` = off, `Some(13)` or `Some(18)` volts.

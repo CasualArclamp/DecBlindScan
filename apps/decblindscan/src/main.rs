@@ -19,7 +19,7 @@ mod worker;
 
 use std::path::PathBuf;
 
-const USAGE: &str = "decblindscan [--device sim|tbs] [--start] [--tune | --tune-index N] [--rfscan] [--mode1] [--iq | --player | --ip] [--screenshot OUT.png] [--after SECS]";
+const USAGE: &str = "decblindscan [--device sim|tbs] [--start] [--tune | --tune-index N] [--rfscan] [--mode1] [--iq | --player | --ip | --satellite] [--diseqc c1-c4|u1-u16|a|b] [--screenshot OUT.png] [--after SECS]";
 
 fn main() -> eframe::Result {
     let mut screenshot = None;
@@ -31,6 +31,8 @@ fn main() -> eframe::Result {
     let mut iq = false;
     let mut player = false;
     let mut ip_tab = false;
+    let mut diseqc = dbs_core::Diseqc::None;
+    let mut satellite_tab = false;
     let mut tune_index = 2usize;
     let mut device = None;
     let mut args = std::env::args().skip(1);
@@ -47,6 +49,19 @@ fn main() -> eframe::Result {
             "--iq" => iq = true,
             "--player" => player = true,
             "--ip" => ip_tab = true,
+            "--satellite" => satellite_tab = true,
+            // --diseqc c1..c4 | u1..u16 | a | b
+            "--diseqc" => {
+                let v = args.next().unwrap_or_default();
+                let n = v.get(1..).and_then(|x| x.parse().ok()).unwrap_or(1);
+                diseqc = match v.chars().next() {
+                    Some('c') => dbs_core::Diseqc::Committed(n),
+                    Some('u') => dbs_core::Diseqc::Uncommitted(n),
+                    Some('a') => dbs_core::Diseqc::ToneBurst(false),
+                    Some('b') => dbs_core::Diseqc::ToneBurst(true),
+                    _ => dbs_core::Diseqc::None,
+                };
+            }
             "--device" => device = args.next(),
             "--screenshot" => screenshot = args.next().map(PathBuf::from),
             "--after" => after = args.next().and_then(|s| s.parse::<f64>().ok()),
@@ -81,6 +96,8 @@ fn main() -> eframe::Result {
                     iq,
                     player,
                     ip: ip_tab,
+                    diseqc,
+                    satellite_tab,
                     tune_index,
                 },
             )))
