@@ -1,0 +1,57 @@
+// made by CasualArclamp
+//! DecBlindScan: blind scan, RF scan, I/Q symbols and playback for
+//! TBS (STV0910) and Linux DVB-S2 receivers.
+
+// No console window behind the GUI on Windows release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod discover;
+mod shot;
+mod theme;
+mod worker;
+
+use std::path::PathBuf;
+
+const USAGE: &str = "decblindscan [--start] [--tune] [--screenshot OUT.png] [--after SECS]";
+
+fn main() -> eframe::Result {
+    let mut screenshot = None;
+    let mut after = None;
+    let mut start = false;
+    let mut tune = false;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--start" => start = true,
+            "--tune" => tune = true,
+            "--screenshot" => screenshot = args.next().map(PathBuf::from),
+            "--after" => after = args.next().and_then(|s| s.parse::<f64>().ok()),
+            _ => {
+                eprintln!("usage: {USAGE}");
+                std::process::exit(2);
+            }
+        }
+    }
+    if screenshot.is_some() && after.is_none() {
+        after = Some(5.0);
+    }
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title("DecBlindScan")
+            .with_inner_size([1400.0, 820.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "DecBlindScan",
+        options,
+        Box::new(move |cc| {
+            Ok(Box::new(app::App::new(
+                cc,
+                shot::Shot::new(screenshot, after),
+                start,
+                tune,
+            )))
+        }),
+    )
+}

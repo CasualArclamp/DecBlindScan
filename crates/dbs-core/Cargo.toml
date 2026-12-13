@@ -1,0 +1,11 @@
+# made by CasualArclamp
+[package]
+name = "dbs-core"
+description = "DecBlindScan core: carriers, LNB arithmetic, DVB-S2 rates, front-end trait"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]

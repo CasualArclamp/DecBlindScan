@@ -1,0 +1,519 @@
+// made by CasualArclamp
+//! The main window. Its layout follows EBSpro's Discover screen:
+//! menu, device and satellite bar, tabs, scan bar, carrier table,
+//! output line and status bar.
+
+use std::time::{Duration, Instant};
+
+use dbs_core::{Frontend, Lnb, Pol, ScanRange, SignalInfo};
+use eframe::egui::{self, Color32, RichText};
+
+use crate::discover::{self, Discover};
+use crate::shot::Shot;
+use crate::theme;
+use crate::worker::{Event, Job, Worker};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Satellite,
+    Discover,
+    RfScan,
+    Log,
+}
+
+/// One row of the scan-range list in the Satellite tab.
+struct RangeRow {
+    enabled: bool,
+    start_mhz: f64,
+    stop_mhz: f64,
+    pol: Pol,
+}
+
+pub struct App {
+    worker: Worker,
+    device: String,
+    satellite: String,
+    lnb: Lnb,
+    ranges: Vec<RangeRow>,
+    tab: Tab,
+    discover: Discover,
+    log: Vec<String>,
+    /// The last line of the output panel.
+    output: String,
+    scanning: Option<ScanState>,
+    last_elapsed: Duration,
+    signal: Option<SignalInfo>,
+    tuned_name: Option<String>,
+    /// `--tune`: tune the first carrier when the scan ends (unattended checks).
+    tune_after_scan: bool,
+    shot: Shot,
+}
+
+struct ScanState {
+    started: Instant,
+    ranges: Vec<ScanRange>,
+    range: usize,
+    at_khz: u32,
+}
+
+impl ScanState {
+    /// Progress over all ranges, 0..1.
+    fn fraction(&self) -> f32 {
+        let total: u64 = self.ranges.iter().map(|r| u64::from(r.span_khz())).sum();
+        if total == 0 {
+            return 0.0;
+        }
+        let done: u64 = self.ranges[..self.range]
+            .iter()
+            .map(|r| u64::from(r.span_khz()))
+            .sum();
+        let r = &self.ranges[self.range.min(self.ranges.len() - 1)];
+        let here = u64::from(self.at_khz.saturating_sub(r.start_khz).min(r.span_khz()));
+        (done + here) as f32 / total as f32
+    }
+}
+
+fn hms(d: Duration) -> String {
+    let s = d.as_secs();
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// A small square status lamp with a label, as in EBSpro's status bar.
+fn lamp(ui: &mut egui::Ui, on: bool, colour: Color32, label: &str) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 1.0, if on { colour } else { theme::OFF });
+    ui.label(RichText::new(label).color(if on { colour } else { theme::MUTED }));
+}
+
+/// A labelled bar for level, quality and SNR.
+fn meter(ui: &mut egui::Ui, width: f32, fill: f32, colour: Color32, text: &str) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 16.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 1.0, Color32::from_gray(40));
+    let mut bar = rect;
+    bar.set_width(rect.width() * fill.clamp(0.0, 1.0));
+    p.rect_filled(bar, 1.0, colour.gamma_multiply(0.55));
+    p.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::monospace(11.0),
+        Color32::WHITE,
+    );
+}
+
+/// EBSpro's words for the lock margin.
+fn margin_word(m: f32) -> (&'static str, Color32) {
+    if m < 0.0 {
+        ("No lock", theme::BAD)
+    } else if m < 2.0 {
+        ("Bad", theme::BAD)
+    } else if m < 5.0 {
+        ("Poor", theme::WAIT)
+    } else if m < 8.0 {
+        ("Good", theme::GOOD)
+    } else {
+        ("Excellent", theme::GOOD)
+    }
+}
+
+impl App {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        shot: Shot,
+        start_scan: bool,
+        tune_after_scan: bool,
+    ) -> Self {
+        theme::apply(&cc.egui_ctx);
+        let ctx = cc.egui_ctx.clone();
+        let fe = Box::new(dbs_core::sim::SimFrontend::default());
+        let device = fe.name();
+        let worker = Worker::start(fe, move || ctx.request_repaint());
+        let mut app = Self {
+            worker,
+            device,
+            satellite: "Simulated sky".into(),
+            lnb: Lnb::default(),
+            ranges: vec![
+                RangeRow {
+                    enabled: true,
+                    start_mhz: 11_700.0,
+                    stop_mhz: 12_750.0,
+                    pol: Pol::V,
+                },
+                RangeRow {
+                    enabled: false,
+                    start_mhz: 10_700.0,
+                    stop_mhz: 11_700.0,
+                    pol: Pol::H,
+                },
+            ],
+            tab: Tab::Discover,
+            discover: Discover::default(),
+            log: Vec::new(),
+            output: String::new(),
+            scanning: None,
+            last_elapsed: Duration::ZERO,
+            signal: None,
+            tuned_name: None,
+            tune_after_scan,
+            shot,
+        };
+        if start_scan {
+            app.start_scan();
+        }
+        app
+    }
+
+    fn log(&mut self, line: String) {
+        self.log.push(line);
+    }
+
+    fn enabled_ranges(&self) -> Vec<ScanRange> {
+        self.ranges
+            .iter()
+            .filter(|r| r.enabled && r.stop_mhz > r.start_mhz)
+            .map(|r| ScanRange {
+                start_khz: (r.start_mhz * 1000.0).round() as u32,
+                stop_khz: (r.stop_mhz * 1000.0).round() as u32,
+                pol: r.pol,
+            })
+            .collect()
+    }
+
+    fn start_scan(&mut self) {
+        let ranges = self.enabled_ranges();
+        if ranges.is_empty() {
+            self.output = "No scan range is enabled. Add one in the Satellite tab.".into();
+            return;
+        }
+        self.discover.clear();
+        self.signal = None;
+        self.tuned_name = None;
+        self.scanning = Some(ScanState {
+            started: Instant::now(),
+            ranges: ranges.clone(),
+            range: 0,
+            at_khz: ranges[0].start_khz,
+        });
+        self.worker.send(Job::Scan {
+            lnb: self.lnb,
+            ranges,
+        });
+    }
+
+    fn tune(&mut self, i: usize) {
+        let carrier = self.discover.carriers[i].clone();
+        self.discover.selected = Some(i);
+        self.tuned_name = Some(carrier.short_name());
+        self.signal = None;
+        self.worker.send(Job::Tune {
+            lnb: self.lnb,
+            carrier,
+        });
+    }
+
+    fn drain_events(&mut self) {
+        while let Some(e) = self.worker.poll() {
+            match e {
+                Event::Progress { range, at_khz } => {
+                    if let Some(s) = &mut self.scanning {
+                        s.range = range;
+                        s.at_khz = at_khz;
+                    }
+                }
+                Event::Found(c) => {
+                    self.log(format!("Found {} SNR {:.1} dB", c.short_name(), c.snr_db));
+                    self.discover.push(c);
+                }
+                Event::Log(s) => self.log(s),
+                Event::ScanDone { stopped, elapsed } => {
+                    self.scanning = None;
+                    self.last_elapsed = elapsed;
+                    self.output = format!(
+                        "{} | {} | blind scan | {} @ {}{}",
+                        self.satellite,
+                        self.device,
+                        self.discover.carriers.len(),
+                        hms(elapsed),
+                        if stopped { " | stopped" } else { "" }
+                    );
+                    let line = self.output.clone();
+                    self.log(line);
+                    if self.tune_after_scan && !self.discover.carriers.is_empty() {
+                        self.tune(2.min(self.discover.carriers.len() - 1));
+                    }
+                }
+                Event::Signal(s) => self.signal = Some(s),
+                Event::Error(e) => {
+                    self.output = format!("Error: {e}");
+                    self.log(format!("Error: {e}"));
+                }
+            }
+        }
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                if ui.button("Quit").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button("Tools", |ui| {
+                if ui.button("Clear the carrier list").clicked() {
+                    self.discover.clear();
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                ui.label(format!("DecBlindScan {}", env!("CARGO_PKG_VERSION")));
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label("Device");
+            egui::ComboBox::from_id_salt("device")
+                .width(260.0)
+                .selected_text(&self.device)
+                .show_ui(ui, |ui| {
+                    let _ = ui.selectable_label(true, &self.device);
+                    ui.add_enabled(
+                        false,
+                        egui::Button::new("TBS 5927 USB DVB-S2 Tuner (back end not written yet)"),
+                    );
+                });
+            ui.separator();
+            ui.label("Satellite");
+            ui.add(egui::TextEdit::singleline(&mut self.satellite).desired_width(f32::INFINITY));
+        });
+    }
+
+    fn tabs(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let n = self.discover.carriers.len();
+            let tabs = [
+                (Tab::Satellite, format!("Satellite ({})", self.satellite)),
+                (Tab::Discover, format!("Discover ({n})")),
+                (Tab::RfScan, "RF Scan".to_string()),
+                (Tab::Log, format!("Log ({})", self.log.len())),
+            ];
+            for (tab, label) in tabs {
+                ui.selectable_value(&mut self.tab, tab, label);
+            }
+        });
+    }
+
+    fn scan_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let enabled = self.ranges.iter().filter(|r| r.enabled).count();
+            ui.label(RichText::new("Blind-Scanner").color(theme::ACCENT));
+            if ui
+                .link(format!("Scan Ranges ({enabled} of {})", self.ranges.len()))
+                .clicked()
+            {
+                self.tab = Tab::Satellite;
+            }
+        });
+        ui.horizontal(|ui| {
+            let running = self.scanning.is_some();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        !running && !self.worker.busy(),
+                        egui::Button::new("▶ Start"),
+                    )
+                    .clicked()
+                {
+                    self.start_scan();
+                }
+                if ui
+                    .add_enabled(running, egui::Button::new("■ Stop"))
+                    .clicked()
+                {
+                    self.worker.stop();
+                }
+                let elapsed = self
+                    .scanning
+                    .as_ref()
+                    .map_or(self.last_elapsed, |s| s.started.elapsed());
+                ui.label(RichText::new(hms(elapsed)).strong());
+                ui.label("Time elapsed:");
+                ui.label(RichText::new(self.discover.carriers.len().to_string()).strong());
+                ui.label("Total:");
+                let (fraction, text) = match &self.scanning {
+                    Some(s) => (
+                        s.fraction(),
+                        format!(
+                            "{:.3} MHz {}",
+                            f64::from(s.at_khz) / 1000.0,
+                            s.ranges[s.range.min(s.ranges.len() - 1)].pol.label()
+                        ),
+                    ),
+                    None => (0.0, String::new()),
+                };
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .text(text)
+                        .fill(theme::ACCENT.gamma_multiply(0.45))
+                        .corner_radius(1.0),
+                );
+            });
+        });
+    }
+
+    fn satellite_tab(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("lnb")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                let mhz = |ui: &mut egui::Ui, label: &str, khz: &mut u32| {
+                    ui.label(label);
+                    let mut v = f64::from(*khz) / 1000.0;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut v)
+                                .range(0.0..=30_000.0)
+                                .suffix(" MHz"),
+                        )
+                        .changed()
+                    {
+                        *khz = (v * 1000.0).round() as u32;
+                    }
+                    ui.end_row();
+                };
+                mhz(ui, "LOF low", &mut self.lnb.lof_low_khz);
+                mhz(ui, "LOF high", &mut self.lnb.lof_high_khz);
+                mhz(ui, "Band switch (22 kHz)", &mut self.lnb.switch_khz);
+            });
+        ui.add_space(8.0);
+        ui.label(RichText::new("Scan ranges").strong());
+        let mut remove = None;
+        egui::Grid::new("ranges")
+            .num_columns(5)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                for (i, r) in self.ranges.iter_mut().enumerate() {
+                    ui.checkbox(&mut r.enabled, "");
+                    ui.add(
+                        egui::DragValue::new(&mut r.start_mhz)
+                            .range(0.0..=30_000.0)
+                            .suffix(" MHz"),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut r.stop_mhz)
+                            .range(0.0..=30_000.0)
+                            .suffix(" MHz"),
+                    );
+                    egui::ComboBox::from_id_salt(("pol", i))
+                        .width(90.0)
+                        .selected_text(r.pol.label())
+                        .show_ui(ui, |ui| {
+                            for p in Pol::ALL {
+                                ui.selectable_value(&mut r.pol, p, p.label());
+                            }
+                        });
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
+        if let Some(i) = remove {
+            self.ranges.remove(i);
+        }
+        if ui.button("Add range").clicked() {
+            self.ranges.push(RangeRow {
+                enabled: true,
+                start_mhz: 10_700.0,
+                stop_mhz: 12_750.0,
+                pol: Pol::H,
+            });
+        }
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Full TS").color(theme::ACCENT));
+            ui.separator();
+            let s = self.signal.unwrap_or_default();
+            let name = self.tuned_name.as_deref().unwrap_or("-");
+            let rate = if s.locked {
+                format!(" | {:.2} Mbit/s", s.ts_bitrate / 1e6)
+            } else {
+                String::new()
+            };
+            ui.label(format!("Transponder: {name}{rate}"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                lamp(ui, true, theme::GOOD, "Device");
+                lamp(ui, s.present, theme::GOOD, "Signal");
+                lamp(ui, s.locked, theme::GOOD, "Lock");
+                let (word, colour) = margin_word(s.margin_db);
+                let snr_text = if s.locked {
+                    format!("{:.1} dB (LM: {:.1} dB | {word})", s.snr_db, s.margin_db)
+                } else {
+                    "SNR -".into()
+                };
+                meter(ui, 250.0, s.snr_db / 20.0, colour, &snr_text);
+                meter(
+                    ui,
+                    90.0,
+                    f32::from(s.quality_pct) / 100.0,
+                    theme::GOOD,
+                    &format!("Q: {}%", s.quality_pct),
+                );
+                meter(
+                    ui,
+                    90.0,
+                    f32::from(s.level_pct) / 100.0,
+                    theme::GOOD,
+                    &format!("L: {}%", s.level_pct),
+                );
+            });
+        });
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
+        self.drain_events();
+        if self.scanning.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        egui::Panel::top("top").show(ui, |ui| {
+            self.top_bar(ui);
+            ui.add_space(2.0);
+            self.tabs(ui);
+        });
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::bottom("output").show(ui, |ui| {
+            ui.label(RichText::new("Output").color(theme::ACCENT).small());
+            ui.label(RichText::new(&self.output).monospace());
+        });
+        egui::CentralPanel::default().show(ui, |ui| match self.tab {
+            Tab::Discover => {
+                self.scan_bar(ui);
+                ui.separator();
+                if let discover::Action::Tune(i) = self.discover.ui(ui) {
+                    self.tune(i);
+                }
+            }
+            Tab::Satellite => self.satellite_tab(ui),
+            Tab::RfScan => {
+                ui.label("RF scan (the STV0910 AGC sweep) comes in the next milestone.");
+            }
+            Tab::Log => {
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        for line in &self.log {
+                            ui.label(RichText::new(line).monospace());
+                        }
+                    });
+            }
+        });
+        self.shot.tick(ctx);
+    }
+}
