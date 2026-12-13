@@ -218,8 +218,8 @@ Result (corrected): the bytes are not clean, but the IP still decodes. The rate 
 
 ## Device search
 
-- `Tbs5927::open` takes the first TBS tuner filter (`vid_734c`) that is a 5927 (`pid_5927`) or that has an STV0910 (`MID` `0xF100` = `0x51`). So a 5927 SE with another product id also opens. The stream pins use the filters with the same `vid_734c&pid_xxxx`.
-- Not checked: a real 5927 SE.
+- `Tbs5927::open` takes the first TBS tuner filter (`vid_734c`) that is a 5927 (`pid_5927`) or that has an STV0910 (`MID` `0xF100` = `0x51`). The TBS 5927SE (`pid_5929`) has an Availink AVL6261A demod, not an STV0910: the search skips it with no register access and says so in the error. The stream pins use the filters with the same `vid_734c&pid_xxxx`.
+- Not checked: a real 5927SE. An SE back end needs AVL6261A facts.
 
 ## Player: PID reset
 
