@@ -355,9 +355,21 @@ fn io(
     }
 }
 
-impl dbs_core::TsReader for TsPin {
+/// The 5927's stream: TS packets, or BBFRAMEs of a generic stream.
+pub struct Stream {
+    pub pin: TsPin,
+    pub generic: bool,
+}
+
+impl dbs_core::TsReader for Stream {
     fn read(&mut self, buf: &mut Vec<u8>) -> Result<usize, String> {
-        TsPin::read(self, buf, 1000).map_err(|e| format!("TS read: {e}"))
+        self.pin
+            .read(buf, 1000)
+            .map_err(|e| format!("stream read: {e}"))
+    }
+
+    fn generic(&self) -> bool {
+        self.generic
     }
 }
 

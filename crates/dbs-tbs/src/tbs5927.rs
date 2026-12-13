@@ -160,6 +160,33 @@ const COLD_INIT: &[(u16, u8)] = &[
     (0xF393, 0x18), // TSDLYSET1
     (0xF394, 0x00), // TSDLYSET0
 ];
+/// TS output for transport streams (the EBSpro TS lock values).
+const TS_OUT: &[(u16, u8)] = &[
+    (0xF350, 0x00), // PDELCTRL1: no ISI filter
+    (0xF351, 0x21), // PDELCTRL2
+    (0xF374, 0x20), // TSCFGL
+    (0xF377, 0x00), // TSINSDELM
+    (0xF378, 0x00), // TSINSDELL
+    (0xF392, 0x01), // TSDLYSET2
+    (0xF393, 0x18), // TSDLYSET1
+    (0xF394, 0x00), // TSDLYSET0
+];
+/// Output for generic streams: the values EBSpro leaves with FrameMode=1 and
+/// "Raw data handling" (docs/DESIGN.md). The bytes come with repeats, but
+/// the BBFRAMEs and most IP packets in them decode.
+const RAW_OUT: &[(u16, u8)] = &[
+    (0xF350, 0x00), // PDELCTRL1: all ISIs
+    (0xF351, 0xA1), // PDELCTRL2: FORCE_CONTINUOUS
+    (0xF374, 0x20), // TSCFGL
+    (0xF377, 0x00), // TSINSDELM
+    (0xF378, 0x00), // TSINSDELL
+    (0xF392, 0x00), // TSDLYSET2
+    (0xF393, 0x78), // TSDLYSET1
+    (0xF394, 0xC0), // TSDLYSET0
+];
+/// MATSTR1: the current MATYPE1 (bits 7:6 = TS/GS; 3 = transport stream).
+const MATSTR1: u16 = 0xF360;
+
 /// P2_NBITER_NF1..SF27: LDPC iterations, 100 for each MODCOD in the lock dump.
 const NBITER: std::ops::RangeInclusive<u16> = 0xFAC0..=0xFAF3;
 
@@ -865,8 +892,12 @@ impl Frontend for Tbs5927 {
         };
         let tuner = KsFilter::open(&find(ks::KSCATEGORY_BDA_NETWORK_TUNER)?).map_err(err)?;
         let recv = KsFilter::open(&find(ks::KSCATEGORY_BDA_RECEIVER_COMPONENT)?).map_err(err)?;
+        let generic = self.r(MATSTR1).map_err(err)? >> 6 != 3;
+        for &(reg, v) in if generic { RAW_OUT } else { TS_OUT } {
+            self.w(reg, v).map_err(err)?;
+        }
         let pin = crate::tspin::TsPin::open(tuner, recv).map_err(|e| format!("TS pins: {e}"))?;
-        Ok(Box::new(pin))
+        Ok(Box::new(crate::tspin::Stream { pin, generic }))
     }
 
     fn rf_scan(

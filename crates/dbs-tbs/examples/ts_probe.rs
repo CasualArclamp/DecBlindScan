@@ -37,7 +37,10 @@ fn main() {
     if let Ok(list) = std::env::var("TS_REGS") {
         for kv in list.split(',').filter(|x| !x.is_empty()) {
             let (k, v) = kv.split_once('=').expect("REG=VAL");
-            let (k, v) = (u16::from_str_radix(k, 16).unwrap(), u8::from_str_radix(v, 16).unwrap());
+            let (k, v) = (
+                u16::from_str_radix(k, 16).unwrap(),
+                u8::from_str_radix(v, 16).unwrap(),
+            );
             let old = fe.peek(k).unwrap();
             fe.poke(k, v).unwrap();
             eprintln!("{k:04X}: {old:02X} -> {v:02X}");

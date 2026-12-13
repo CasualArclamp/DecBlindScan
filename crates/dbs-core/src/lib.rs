@@ -7,6 +7,7 @@
 //! - [`frontend`]: the [`frontend::Frontend`] trait that a receiver implements.
 //! - [`sim`]: a simulated receiver, for the GUI and the tests (no hardware).
 
+pub mod bbframe;
 pub mod carrier;
 pub mod dvbs2;
 pub mod frontend;

@@ -104,6 +104,12 @@ pub trait TsReader: Send {
     /// waits about a second at most; 0 bytes means nothing came. The bytes
     /// need not start on a packet: see [`crate::ts::TsAligner`].
     fn read(&mut self, buf: &mut Vec<u8>) -> Result<usize, String>;
+
+    /// The carrier is a generic stream (MATYPE TS/GS not "transport"): the
+    /// bytes are BBFRAMEs (BBHEADER and data field), not TS packets.
+    fn generic(&self) -> bool {
+        false
+    }
 }
 
 /// A satellite receiver.

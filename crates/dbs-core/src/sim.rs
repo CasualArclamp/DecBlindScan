@@ -274,6 +274,7 @@ impl SimFrontend {
 struct FileTs {
     data: Vec<u8>,
     pos: usize,
+    generic: bool,
 }
 
 impl TsReader for FileTs {
@@ -286,6 +287,10 @@ impl TsReader for FileTs {
         self.pos = if end == self.data.len() { 0 } else { end };
         Ok(buf.len())
     }
+
+    fn generic(&self) -> bool {
+        self.generic
+    }
 }
 
 impl Frontend for SimFrontend {
@@ -297,13 +302,26 @@ impl Frontend for SimFrontend {
         if self.tuned.is_none() {
             return Err("no carrier is tuned".into());
         }
-        let path = std::env::var("DBS_SIM_TS")
-            .map_err(|_| "the simulator plays a TS file: set DBS_SIM_TS to its path".to_string())?;
+        // DBS_SIM_RAW: a raw BBFRAME capture (generic stream), else a TS file.
+        let (path, generic) = match std::env::var("DBS_SIM_RAW") {
+            Ok(p) => (p, true),
+            Err(_) => (
+                std::env::var("DBS_SIM_TS").map_err(|_| {
+                    "the simulator plays a file: set DBS_SIM_TS (TS) or DBS_SIM_RAW (BBFRAMEs)"
+                        .to_string()
+                })?,
+                false,
+            ),
+        };
         let data = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
         if data.is_empty() {
             return Err(format!("{path}: empty"));
         }
-        Ok(Box::new(FileTs { data, pos: 0 }))
+        Ok(Box::new(FileTs {
+            data,
+            pos: 0,
+            generic,
+        }))
     }
 
     fn blind_scan(

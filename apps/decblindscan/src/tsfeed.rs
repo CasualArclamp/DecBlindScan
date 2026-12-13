@@ -25,6 +25,9 @@ pub struct TsShared {
     /// Packet batches the player was too slow to take.
     pub tap_dropped: AtomicU64,
     pub error: Mutex<Option<String>>,
+    /// The stream is generic (BBFRAMEs with GSE), not TS.
+    pub generic: AtomicBool,
+    pub ip: Mutex<crate::ipstate::IpState>,
 }
 
 /// A running stream thread. Dropping it stops the stream.
@@ -37,6 +40,8 @@ impl TsFeed {
     pub fn start(mut reader: Box<dyn TsReader>, sh: Arc<TsShared>) -> Self {
         *sh.analyser.lock().unwrap() = TsAnalyser::new();
         *sh.error.lock().unwrap() = None;
+        sh.ip.lock().unwrap().reset();
+        sh.generic.store(reader.generic(), Ordering::Relaxed);
         sh.epoch.fetch_add(1, Ordering::Relaxed);
         sh.running.store(true, Ordering::Relaxed);
         let stop = Arc::new(AtomicBool::new(false));
@@ -44,6 +49,11 @@ impl TsFeed {
         let thread = thread::Builder::new()
             .name("ts".into())
             .spawn(move || {
+                if reader.generic() {
+                    generic(reader, &sh, &stop2);
+                    sh.running.store(false, Ordering::Relaxed);
+                    return;
+                }
                 let mut al = TsAligner::default();
                 let mut buf = Vec::new();
                 let mut tick = Instant::now();
@@ -96,6 +106,35 @@ impl Drop for TsFeed {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+        }
+    }
+}
+
+/// A generic stream: BBFRAMEs, GSE to IP (DecSAT's decoder, one for all
+/// ISIs, with its blind IPv4 search), and the IP tab's state.
+fn generic(mut reader: Box<dyn TsReader>, sh: &TsShared, stop: &AtomicBool) {
+    let mut finder = dbs_core::bbframe::BbFinder::default();
+    let mut gse = decsat_gse::GseIp::new();
+    let mut buf = Vec::new();
+    let mut out = Vec::new();
+    while !stop.load(Ordering::Relaxed) {
+        match reader.read(&mut buf) {
+            Ok(0) => {}
+            Ok(_) => {
+                let mut ip = sh.ip.lock().unwrap();
+                finder.push(&buf, |f| {
+                    ip.frame(f);
+                    out.clear();
+                    gse.bbframe(f, &mut out);
+                    for p in &out {
+                        ip.packet(p);
+                    }
+                });
+            }
+            Err(e) => {
+                *sh.error.lock().unwrap() = Some(e);
+                break;
+            }
         }
     }
 }

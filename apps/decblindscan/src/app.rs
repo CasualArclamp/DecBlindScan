@@ -22,6 +22,7 @@ enum Tab {
     RfScan,
     Iq,
     Player,
+    Ip,
     Log,
 }
 
@@ -46,6 +47,8 @@ pub struct Start {
     pub iq: bool,
     /// Open the Player tab (with `--tune`: after the tune).
     pub player: bool,
+    /// Open the IP tab (with `--tune`: after the tune).
+    pub ip: bool,
     /// The row (sorted by frequency) that `--tune` tunes.
     pub tune_index: usize,
 }
@@ -102,10 +105,12 @@ pub struct App {
     rf: RfScan,
     iq: IqView,
     player: crate::playerview::PlayerView,
+    ipview: crate::ipview::IpView,
     tuned_carrier: Option<dbs_core::Carrier>,
     /// `--iq`: open the I/Q tab when a tune starts.
     iq_after_tune: bool,
     player_after_tune: bool,
+    ip_after_tune: bool,
     blind_mode: BlindMode,
     rf_scanning: Option<ScanState>,
     log: Vec<String>,
@@ -248,9 +253,11 @@ impl App {
             rf: RfScan::default(),
             iq: IqView::default(),
             player: crate::playerview::PlayerView::default(),
+            ipview: crate::ipview::IpView::default(),
             tuned_carrier: None,
             iq_after_tune: start.iq,
             player_after_tune: start.player,
+            ip_after_tune: start.ip,
             blind_mode: if start.mode1 {
                 BlindMode::Frequencies
             } else {
@@ -374,6 +381,9 @@ impl App {
         }
         if self.player_after_tune {
             self.tab = Tab::Player;
+        }
+        if self.ip_after_tune {
+            self.tab = Tab::Ip;
         }
         self.signal = None;
         self.worker.send(Job::Tune {
@@ -500,6 +510,7 @@ impl App {
                 (Tab::RfScan, "RF Scan".to_string()),
                 (Tab::Iq, "I/Q".to_string()),
                 (Tab::Player, "Player".to_string()),
+                (Tab::Ip, "IP".to_string()),
                 (Tab::Log, format!("Log ({})", self.log.len())),
             ];
             for (tab, label) in tabs {
@@ -874,6 +885,7 @@ impl eframe::App for App {
                 }
             }
             Tab::Player => self.player.ui(ui, &ts),
+            Tab::Ip => self.ipview.ui(ui, &ts),
             Tab::Log => {
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)

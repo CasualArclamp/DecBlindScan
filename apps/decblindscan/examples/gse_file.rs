@@ -14,7 +14,11 @@ fn crc8(b: &[u8]) -> u8 {
     for &x in b {
         c ^= x;
         for _ in 0..8 {
-            c = if c & 0x80 != 0 { (c << 1) ^ 0xD5 } else { c << 1 };
+            c = if c & 0x80 != 0 {
+                (c << 1) ^ 0xD5
+            } else {
+                c << 1
+            };
         }
     }
     c
@@ -23,7 +27,9 @@ fn crc8(b: &[u8]) -> u8 {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let d = std::fs::read(&a[0]).expect("read");
-    let mut pcap = a.get(1).map(|p| decsat_ip::PcapWriter::create(std::path::Path::new(p)).expect("pcap"));
+    let mut pcap = a
+        .get(1)
+        .map(|p| decsat_ip::PcapWriter::create(std::path::Path::new(p)).expect("pcap"));
     let mut per_isi: HashMap<u8, (GseIp, u64, u64)> = HashMap::new();
     let mut protos: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut ports: HashMap<(u8, u16), u64> = HashMap::new();
@@ -42,7 +48,11 @@ fn main() {
             continue;
         }
         frames += 1;
-        let key = if std::env::var("PER_ISI").is_ok() { h[1] } else { 0 };
+        let key = if std::env::var("PER_ISI").is_ok() {
+            h[1]
+        } else {
+            0
+        };
         let e = per_isi.entry(key).or_insert_with(|| (GseIp::new(), 0, 0));
         e.1 += 1;
         out.clear();
@@ -54,7 +64,9 @@ fn main() {
             if let Some((s, t)) = p.info.ports {
                 *ports.entry((p.info.protocol, s.min(t))).or_default() += 1;
             }
-            *hosts.entry(format!("{} -> {}", p.info.src, p.info.dst)).or_default() += 1;
+            *hosts
+                .entry(format!("{} -> {}", p.info.src, p.info.dst))
+                .or_default() += 1;
             if let Some(w) = pcap.as_mut() {
                 let _ = w.write(std::time::SystemTime::now(), &p.data);
             }
@@ -65,7 +77,10 @@ fn main() {
     let mut isis: Vec<_> = per_isi.iter().collect();
     isis.sort_by_key(|x| std::cmp::Reverse(x.1.1));
     for (isi, (g, n, ip)) in isis.iter().take(12) {
-        println!("  ISI {isi:3}: {n} frames, {ip} IP, variant {:?}", g.source());
+        println!(
+            "  ISI {isi:3}: {n} frames, {ip} IP, variant {:?}",
+            g.source()
+        );
     }
     println!("protocols {protos:?}");
     let mut v: Vec<_> = ports.into_iter().collect();

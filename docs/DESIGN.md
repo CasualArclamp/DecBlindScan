@@ -15,7 +15,7 @@
   3. Blind scan on the TBS 5927 (Blindscan 1 and 2), tune and status. **Done.**
   4. I/Q: demodulator symbols only. The receiver gives no baseband samples, so there is no waterfall. **Done.**
   5. PSI tree and built-in playback (DecSAT `decsat-video`, `decsat-ts`, `decsat-audio`). **Done.**
-  6. GSE IP decoding (DecSAT `decsat-gse`, `decsat-ip`). The 49 MS/s MIS/ACM carriers show MATYPE TS/GS = 01 (generic continuous): most likely GSE. The 5927 must then give BBFRAMEs, not TS.
+  6. GSE IP decoding (DecSAT `decsat-gse`, `decsat-ip`): done (IP tab, live Wireshark, pcap). Not done: SIP check on a carrier with SIP. The 49 MS/s MIS/ACM carriers show MATYPE TS/GS = 01 (generic continuous): most likely GSE. The 5927 must then give BBFRAMEs, not TS.
      - Live to Wireshark: pcap (LINKTYPE_RAW) into Wireshark's standard input, as DecSAT does (`decsat_ip::pcap::PcapWriter`).
      - A dedicated IP tab: DNS names (`decsat_ip::dns`), SIP calls (`decsat_ip::ed137` SIP reader), and other useful traffic (top talkers, multicast groups, HTTP hosts, TLS server names).
   7. Linux DVB back end, DiSEqC.
@@ -192,3 +192,18 @@ Result (corrected): the bytes are not clean, but the IP still decodes. The rate 
 - EBSpro recording (111 MB): 27896 frames, 21083 IP packets.
 - Our 3 s capture with EBSpro's raw values (`PDELCTRL2` = `0xA1`, `TSDLYSET` = `00 78 C0`, `EMBINDVB` off): 4752 frames, 7532 IP packets (about 2500/s). tshark reads the pcap: mostly UDP to tunnel ports 18223 and 18005 (encrypted payload), plus SAP, QUIC, DNS and ICMP.
 - With one `GseIp` for each ISI, a short capture gives 0 IP: the frames spread over too many ISIs for the blind search to start.
+
+## IP tab (layout E, 2026-12-13)
+
+- After a tune, `open_ts()` reads `MATSTR1` (`0xF360`). If TS/GS is not "transport", it writes the raw values (`RAW_OUT`), else the TS values (`TS_OUT`). The reader says which with `TsReader::generic()`.
+- `dbs_core::bbframe::BbFinder` finds BBFRAMEs by the header CRC-8. One `decsat_gse::GseIp` decodes all ISIs.
+- `ipstate.rs` counts frames for each ISI and gives the IP packets to:
+  - `IpStats` (top talkers, encrypted flows);
+  - `DnsRx` (UDP 53, 5353, 5355);
+  - the SIP reader of `decsat_ip::ed137` (UDP 5060);
+  - `sap_sdp` (UDP 9875);
+  - a live Wireshark (`Wireshark.exe -k -i -`, pcap on its standard input) and a pcap file in `Documents\DecBlindScan`.
+- Layout: streams (ISI) on top, then three panels: top talkers, DNS, SIP and SAP.
+- The simulator plays a raw capture: set `DBS_SIM_RAW` to its path. `--ip` opens the tab after the tune.
+- Check on the 5927 (12344 V, 49089 kS/s): 1643 frames/s, 2244 IP packets/s, 16.8 Mbit/s IP, 285 flows, DNS names. Not checked: the Wireshark button with the device (it starts Wireshark), SIP and SAP (none on these carriers).
+
