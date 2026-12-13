@@ -33,6 +33,17 @@ fn main() {
     let mut fe = Tbs5927::open().expect("open the 5927");
     let s = fe.tune(&Lnb::default(), &c).expect("tune");
     eprintln!("locked {} SNR {:.1}", s.locked, s.snr_db);
+    // TS_REGS="F351=23,F370=F8": demod writes before the stream starts.
+    if let Ok(list) = std::env::var("TS_REGS") {
+        for kv in list.split(',').filter(|x| !x.is_empty()) {
+            let (k, v) = kv.split_once('=').expect("REG=VAL");
+            let (k, v) = (u16::from_str_radix(k, 16).unwrap(), u8::from_str_radix(v, 16).unwrap());
+            let old = fe.peek(k).unwrap();
+            fe.poke(k, v).unwrap();
+            eprintln!("{k:04X}: {old:02X} -> {v:02X}");
+        }
+    }
+    let raw = std::env::var("TS_RAW").is_ok();
     let find = |cat| {
         ks::interfaces(&cat)
             .into_iter()
@@ -63,7 +74,9 @@ fn main() {
             Ok(n) => {
                 bufs += 1;
                 bytes += n;
-                if let Some(o) = out.as_mut() {
+                if let Some(o) = out.as_mut()
+                    && (!raw || buf.iter().any(|&b| b != 0))
+                {
                     o.write_all(&buf).unwrap();
                 }
                 for p in al.push(&buf) {

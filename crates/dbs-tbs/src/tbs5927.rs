@@ -223,6 +223,16 @@ impl Tbs5927 {
         Ok(())
     }
 
+    /// Write one demod register (for probes and experiments).
+    pub fn poke(&self, reg: u16, v: u8) -> io::Result<()> {
+        self.w(reg, v)
+    }
+
+    /// Read one demod register.
+    pub fn peek(&self, reg: u16) -> io::Result<u8> {
+        self.r(reg)
+    }
+
     fn w(&self, reg: u16, v: u8) -> io::Result<()> {
         self.q.write_regs(D, reg, &[v])
     }

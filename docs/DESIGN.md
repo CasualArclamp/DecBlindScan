@@ -158,3 +158,20 @@ Findings:
 - The simulator plays a TS file: set `DBS_SIM_TS` to its path.
 - Hardware check, 12554.561 V: 4599 pictures in about 95 s (50/s), 0 dropped, one ffmpeg start, clock "sound". ffmpeg reported 374 decode errors; most likely these are from the start, before the first full picture (not checked).
 
+## Generic streams on the 5927 (milestone 6, started 2026-12-13)
+
+12281.743 V (49086 kS/s): BBHEADER MATYPE1 = `0x43` (generic continuous, MIS, ACM, roll-off 0.20). MATYPE2 (ISI) changes from frame to frame: many streams. UPL = 0. DFL is 15928 or 42960 bits.
+
+Experiments, with `ts_probe` and `TS_REGS` (writes after the tune):
+
+| Setting | What came out |
+|---|---|
+| EBSpro TS values | about 0.8 Mbit/s of bytes, no TS sync, bytes repeated 2-4 times, idle value 0x08 |
+| `FRAME_MODE` (PDELCTRL2 `0xF351` bit 1) | one buffer in 3 s, mostly 0x08 |
+| `TSFIFO_EMBINDVB` (TSCFGL `0xF374` bit 2) | a BBHEADER (CRC-8 good) about every 500 bytes; after it, either 0x08 fill or about 500 bytes of data. The rest of each data field is lost. |
+| `EMBINDVB` + `FRAME_MODE` (+ `TSINSDELM/L` = `0x17/0xFF`) | almost nothing |
+
+The USB bridge seems to take only the first ~500 bytes of each frame. `TSSTATEM` (`0xF370`) is `0xFA` after a lock: `TSFRAME_MODE` is already set.
+
+EBSpro's StreamReader.dll lists "Turbosight BBFrame streaming support", "Force DVB-S2 BBframe mode" (with "Encapsulated in TS, PID 270" for the STiD135), and its StreamReader.ini has a `FrameMode=1` key for direct hardware control. Next step: let EBSpro stream this carrier with `FrameMode=1`, close it, and read the TS output registers that it leaves.
+
