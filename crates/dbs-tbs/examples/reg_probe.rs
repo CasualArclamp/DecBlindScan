@@ -89,6 +89,36 @@ fn main() {
             println!("{res:?} STV6120 00..18: {r:02x?}");
             println!("I2CRPT now {:#04x}", q.read_reg(D, 0xF12A).unwrap());
         }
+        "dump" => {
+            // reg_probe dump NAME: all STV0910 registers 0xF000-0xFFFF and the
+            // STV6120 registers 0x00-0x18, to out/dump_NAME.txt (read only).
+            let name = args.get(1).map_or("x", String::as_str);
+            let mut text = String::new();
+            let mut row = [0u8; 32];
+            for base in (0xF000u32..0x1_0000).step_by(32) {
+                q.read_regs(D, base as u16, &mut row).unwrap();
+                text.push_str(&format!("{base:04X}"));
+                for b in row {
+                    text.push_str(&format!(" {b:02X}"));
+                }
+                text.push('\n');
+            }
+            let rpt = q.read_reg(D, 0xF12A).unwrap();
+            q.write_regs(D, 0xF12A, &[(rpt & !0x86) | 0x80]).unwrap();
+            let mut t = [0u8; 25];
+            let r = q.read_regs8(0xC0, 0x00, &mut t);
+            q.write_regs(D, 0xF12A, &[rpt]).unwrap();
+            r.unwrap();
+            text.push_str("T00");
+            for b in t {
+                text.push_str(&format!(" {b:02X}"));
+            }
+            text.push('\n');
+            std::fs::create_dir_all("out").unwrap();
+            let path = format!("out/dump_{name}.txt");
+            std::fs::write(&path, text).unwrap();
+            println!("wrote {path}");
+        }
         "status" => {
             for (name, base) in [("path 0xF2xx", 0xF200u16), ("path 0xF4xx", 0xF400)] {
                 let r = |o: u16| q.read_reg(D, base + o).unwrap();

@@ -2,7 +2,8 @@
 //! First RF sweep on the TBS 5927: LNB on, step the STV6120 LO over the IF
 //! band, read the STV0910 AGC1 integrator (AGCIQIN) at each step.
 //!
-//! rf_sweep [V|H] [low|high] [STEP_MHZ] [CUTOFF_MHZ] > out/sweep.csv
+//! rf_sweep [V|H] [low|high] [STEP_MHZ] [CUTOFF_MHZ] [LOF_MHZ] > out/sweep.csv
+//! LOF_MHZ is the LNB LO for the RF column (default 10600, a single-LO LNB).
 
 #[cfg(windows)]
 fn main() {
@@ -15,7 +16,7 @@ fn main() {
     let high = args.get(1).is_none_or(|s| s != "low");
     let step: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(5);
     let cutoff: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(5);
-    let lof = if high { 10_600 } else { 9_750 };
+    let lof: u32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(10_600);
 
     let q = Qbox::open("pid_5927").expect("open the 5927");
     eprintln!("LNB {} V, 22 kHz {}", if pol_h { 18 } else { 13 }, high);
@@ -43,7 +44,7 @@ fn main() {
     );
 
     let t0 = Instant::now();
-    println!("if_mhz,rf_mhz,agciqin,cal_polls");
+    println!("if_mhz,rf_mhz,agciqin,poweri,powerq,cal_polls");
     let mut f = 950;
     let mut cur = old;
     while f <= 2150 {
@@ -59,10 +60,11 @@ fn main() {
             }
         }
         cur[6] &= !0x06;
-        let mut a = [0u8; 2];
-        q.read_regs(D, 0xF20E, &mut a).unwrap();
-        let agc = u16::from_be_bytes(a);
-        println!("{f},{},{agc},{polls}", f + lof);
+        // POWERI, POWERQ, (2 more), AGCIQIN1, AGCIQIN0 in one call.
+        let mut a = [0u8; 6];
+        q.read_regs(D, 0xF20A, &mut a).unwrap();
+        let agc = u16::from_be_bytes([a[4], a[5]]);
+        println!("{f},{},{agc},{},{},{polls}", f + lof, a[0], a[1]);
         f += step;
     }
     eprintln!("sweep {:.1} s", t0.elapsed().as_secs_f64());
