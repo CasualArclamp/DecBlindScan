@@ -39,8 +39,11 @@ One tuner does one job at a time. The GUI sends jobs to a tuner thread (`apps/de
 - The 5927 uses the demod path at `0xF2xx`: its AGC1 integrator is live, and the `0xF4xx` path reads 0.
 - The STV6120 (`0xC0`, behind the repeater `0xF12A`) has **8-bit** register addresses. Use `read_regs8`/`write_regs8`. A 16-bit address write sends a data byte into register 0.
 - Repeater: the value after a replug is `0x34`. Open = `(v & !0x86) | 0x80`, close = `v`. `0xBA` (bit 1 set) does not pass the tuner.
-- The 5927 uses STV6120 tuner 2 (registers `0x0C`-`0x12`).
+- The 5927 uses STV6120 **tuner 1** (registers `0x02`-`0x08`). After an EBSpro lock on IF 1927.6 MHz, tuner 1 held LO 1927.5 MHz and tuner 2 held its power-on value. The name "STV6120_2" in the StreamReader log misleads.
+- Tuner calibration register bit 0 = PLL locked (it reads `0x09` after each calibration).
 - LNB power is a USB request to the bridge chip, not a demod register. On Windows it is QBOX ID 18 (TBSACCESS): mode 3 switches the supply on, then mode 1 (18 V) or 2 (13 V) selects the voltage. Mode 2 alone gives no voltage. Checked with a meter.
+- RF scan (first version, 2026-12-13): tune tuner 1 in 5 MHz steps with a 10 MHz filter (CF 0 = 5 MHz cutoff), read `AGCIQIN` (`0xF20E`). Higher = more power. It settles within one read (12 ms). Below the AGC range it reads 0 and `POWERI` falls under its target (about 145). 950-2150 MHz takes 8 s. The carriers match EBSpro's list.
+- `AGC1CN` (`0xF206`) bit 7 freezes the AGC: it is set cold and after EBSpro closes (`0x99`), clear while locked (`0x19`). Clear it for a sweep.
 - A cold demod (after a power cycle) has no running AGC. The setup that EBSpro writes is in the difference of two register dumps (`reg_probe dump`), cold and locked.
 - I/Q: `ISYMB`/`QSYMB` is one register pair, so each symbol costs one call. That gives about 80 symbols a second.
 

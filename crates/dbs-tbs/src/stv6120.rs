@@ -7,7 +7,9 @@
 //! this is our own arithmetic for the same registers.
 //!
 //! Each tuner has 7 registers. Tuner 1 starts at 0x02 and tuner 2 at 0x0C.
-//! The TBS 5927 uses tuner 2.
+//! The TBS 5927 uses **tuner 1**: after an EBSpro lock on IF 1927.6 MHz,
+//! tuner 1 held LO 1927.5 MHz and tuner 2 still held its power-on 775 MHz
+//! (register dumps, 2026-12-13). StreamReader's log name "STV6120_2" misleads.
 //!
 //! | offset | bits |
 //! |---|---|
@@ -21,6 +23,8 @@
 
 /// 8-bit I2C address of the STV6120 (behind the STV0910 repeater).
 pub const ADDR: u8 = 0xC0;
+/// First register of tuner 1 (the one the TBS 5927 uses).
+pub const TUNER1: u8 = 0x02;
 /// First register of tuner 2.
 pub const TUNER2: u8 = 0x0C;
 
