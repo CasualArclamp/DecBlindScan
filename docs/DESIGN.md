@@ -27,9 +27,24 @@ From the StreamReader log of EBSpro on this machine (2026-12-13):
 Thus the program can read and write the demodulator registers directly. The RF scan, the blind scan and the I/Q read use these registers.
 One tuner does one job at a time. The GUI sends jobs to a tuner thread (`apps/decblindscan/src/worker.rs`).
 
+## TBS 5927 register access (measured 2026-12-13)
+
+- The tuner filter (`KSCATEGORY_BDA_NETWORK_TUNER`) supports the QBOX property set `C6EFE5EB-855A-4F1B-B7AA-87B5E1DC4113`, IDs 0-7, 9-12, 15, 16, 18-21 (`examples/ks_probe.rs`).
+- ID 10 is I2C access (`QBOX_I2CACCESS_CMD`, 259 bytes). Send it as a KSPROPERTY **Get**, with the struct as the instance data and as the output buffer.
+- `chip_add` is the 8-bit address. The STV0910 is `0xD0`. A 2-byte write of `F1 00` and a 1-byte read gives `0x51` (STV0910 MID).
+- `crates/dbs-tbs` sends `IOCTL_KS_PROPERTY` directly with `DeviceIoControl`. There is no DirectShow graph and no StreamReader.dll.
+- **Hazard:** one probe run blocked inside `tbs5927.sys`, and the process could not exit. The cause is not known yet. Thus every call has a 2 s timeout and a cancel, and the probe runs one step at a time (`examples/reg_probe.rs`).
+
+## Licence of the reference code
+
+The Linux STV0910 and STV6120 drivers (tbsdtv, crazycat69, updatelee, neumo) are GPL-2.0-only. That licence does not mix with GPL-3.0-or-later.
+Do not copy code from them. Use only the register addresses and bit fields, which are hardware facts, and write the sequences in our own code.
+The research notes are in [research/tbs-bda-and-stv0910.md](research/tbs-bda-and-stv0910.md).
+
 ## Layout
 
 - `crates/dbs-core`: carriers, LNB arithmetic, DVB-S2 bit rates (EN 302 307-1), the `Frontend` trait, the simulator.
+- `crates/dbs-tbs`: TBS BDA receivers on Windows (KS property calls, QBOX I2C).
 - `apps/decblindscan`: the egui GUI.
 
 ## Unattended checks
