@@ -184,4 +184,6 @@ With these values the 5927 gives whole frames: header, data field, and 30-31 byt
 
 EBSpro with "Raw data handling" on (Streaming Control menu): input about 39 Mbit/s for a 21.7 Mbit/s carrier (8PSK 3/4 at the time), MIS (6). Registers left: `PDELCTRL2` = `0xA1`, `TSCFGL` = `0x20` (no `EMBINDVB`), `TSINSDELM/L` = `0x00/0x00`, `TSDLYSET` = `00 78 C0`. With these values our reader gets about 48 Mbit/s of bytes, again with repeated bytes; few headers chain to the next frame. The input rate that EBSpro shows is also too high for the carrier, so most likely EBSpro gets the same repeats.
 
+An EBSpro recording in raw mode (111 MB, 12281.742 V) has the same fault: 40 % of the bytes repeat the byte before, and only 487 frame headers chain to the next frame. So EBSpro gets the same damaged bytes.
+
 Result: the USB bridge of the 5927 does not give clean generic-stream data, with our settings or with EBSpro's. GSE needs another source, for example an STiD135 card (BBFRAMEs in TS on PID 270) or I/Q from an SDR into DecSAT. `init()` now writes back the TS output registers that these tests change.
