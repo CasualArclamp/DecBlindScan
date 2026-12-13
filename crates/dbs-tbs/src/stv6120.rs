@@ -42,15 +42,18 @@ pub fn lo_regs(old: [u8; 7], lo_khz: u32, cutoff_mhz: u32) -> [u8; 7] {
     let n = (fvco / fpfd) as u32;
     let frac = (((fvco % fpfd) << 18) / fpfd) as u32;
     // Charge-pump current rises with the VCO frequency.
-    let icp: u8 = match fvco {
-        ..2_472_000 => 0,
-        ..2_700_000 => 1,
-        ..3_021_000 => 2,
-        ..3_387_000 => 3,
-        ..3_845_000 => 5,
-        ..4_394_000 => 6,
-        _ => 7,
-    };
+    const ICP: [(u64, u8); 6] = [
+        (2_472_000, 0),
+        (2_700_000, 1),
+        (3_021_000, 2),
+        (3_387_000, 3),
+        (3_845_000, 5),
+        (4_394_000, 6),
+    ];
+    let icp = ICP
+        .iter()
+        .find(|(limit, _)| fvco < *limit)
+        .map_or(7, |&(_, v)| v);
     let cf = cutoff_mhz.saturating_sub(5).min(31) as u8;
     let mut r = old;
     r[0] = n as u8;
