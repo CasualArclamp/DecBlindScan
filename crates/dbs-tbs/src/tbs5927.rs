@@ -632,15 +632,16 @@ impl Tbs5927 {
         Ok(())
     }
 
-    /// LNB supply and tone. A change needs 300 ms to settle.
+    /// LNB supply and tone. The commands go out every time: the driver
+    /// turns the LNB off when the stream pins stop, so `lnb_state` can be
+    /// wrong. A change needs 300 ms to settle.
     fn set_lnb(&mut self, pol: Pol, tone: bool) -> io::Result<()> {
-        if self.lnb_state == Some((pol, tone)) {
-            return Ok(());
-        }
         self.lnb_for(pol)?;
         self.q.set_22k(tone)?;
-        self.lnb_state = Some((pol, tone));
-        thread::sleep(Duration::from_millis(300));
+        if self.lnb_state != Some((pol, tone)) {
+            self.lnb_state = Some((pol, tone));
+            thread::sleep(Duration::from_millis(300));
+        }
         Ok(())
     }
 
@@ -682,15 +683,13 @@ impl Tbs5927 {
         Ok((tuner, agc1cn))
     }
 
+    /// Put the tuner and AGC back. The LNB stays on (the user tunes next).
     fn sweep_end(&mut self, tuner: [u8; 7], agc1cn: u8) {
-        self.lnb_state = None;
         let mut back = tuner;
         back[6] &= !0x06;
         let _ = self.q.write_regs8(T, TUNER1, &back);
         let _ = self.q.write_regs(D, AGC1CN, &[agc1cn]);
         let _ = self.q.write_regs(D, I2CRPT, &[RPT_CLOSED]);
-        let _ = self.q.set_22k(false);
-        let _ = self.q.set_lnb_power(None);
     }
 
     /// Tune the LO to one IF and read the input level.
@@ -893,6 +892,9 @@ impl Frontend for Tbs5927 {
         let tuner = KsFilter::open(&find(ks::KSCATEGORY_BDA_NETWORK_TUNER)?).map_err(err)?;
         let recv = KsFilter::open(&find(ks::KSCATEGORY_BDA_RECEIVER_COMPONENT)?).map_err(err)?;
         let generic = self.r(MATSTR1).map_err(err)? >> 6 != 3;
+        // The driver turns the LNB off when these pins stop: the next tune
+        // must wait for the supply to come back.
+        self.lnb_state = None;
         for &(reg, v) in if generic { RAW_OUT } else { TS_OUT } {
             self.w(reg, v).map_err(err)?;
         }
