@@ -11,10 +11,12 @@
 - Dish control: universal LNB (LOF 9750/10600 MHz, switch at 11700 MHz), 22 kHz, V/H. DiSEqC comes later.
 - Milestones, in this order:
   1. Main screen as EBSpro's Discover tab, with a simulated tuner. **Done.**
-  2. RF scan: the STV0910 AGC sweep. One sweep takes tens of seconds.
-  3. Blind scan on the TBS 5927.
-  4. I/Q: demodulator symbols only. The receiver gives no baseband samples, so there is no waterfall.
-  5. PSI tree and built-in playback.
+  2. RF scan: the STV0910 AGC sweep. One sweep takes tens of seconds. **Done.**
+  3. Blind scan on the TBS 5927 (Blindscan 1 and 2), tune and status. **Done.**
+  4. I/Q: demodulator symbols only. The receiver gives no baseband samples, so there is no waterfall. **Done.**
+  5. PSI tree and built-in playback (DecSAT `decsat-video`, `decsat-ts`, `decsat-audio`).
+  6. GSE IP decoding (DecSAT `decsat-gse`, `decsat-ip`). The 49 MS/s MIS/ACM carriers show MATYPE TS/GS = 01 (generic continuous): most likely GSE. The 5927 must then give BBFRAMEs, not TS.
+  7. Linux DVB back end, DiSEqC.
 
 ## Hardware facts
 
