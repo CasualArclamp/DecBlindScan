@@ -68,3 +68,35 @@ cargo run -p decblindscan -- --start --tune --screenshot out/tuned.png --after 1
 ```
 
 `--start` starts a scan, `--tune` tunes the third carrier when the scan ends, `--screenshot` saves the window and quits.
+
+## Blind scan on the TBS 5927 (milestone 2, 2026-12-13)
+
+EBSpro has two methods, and DecBlindScan has both (`BlindMode`):
+
+- **Blindscan 2** (default, "demod search"): the program steps the tuner (72 MHz filter). In each window the STV0910 searches the carrier itself, from the low edge up. After each lock the search continues above that carrier. The windows overlap by 10 MHz, so a carrier at a filter edge gets a second chance.
+- **Blindscan 1** ("RF peaks"): an RF scan (2 MHz steps) gives candidates (`dbs_core::peaks`). The demod tries a blind lock at each one. Its result depends on the RF trace. One GUI run in three missed one of three adjacent 49 MS/s carriers.
+
+The blind search (register facts from the research notes, own code):
+
+1. `DMDISTATE` `0x5C` (stop), tune the STV6120, close the repeater.
+2. `DEMOD` bit 7 clear (automatic roll-off). `DMDCFGMD |= 0xF0`. `DMDISTATE` `0x1F`. `CARCFG` `0x46`.
+3. `CFRUP`/`CFRLOW`/`CFRINIT` (offsets, kHz × 65536 / 135000), `SFRINIT`/`SFRUP`/`SFRLOW` (S/s × 65536 / 135 MHz).
+4. `DMDISTATE` `0x00`. Poll `DSTATUS` bit 3. A present carrier locks in 35-120 ms. The timeout is 1.5 s.
+5. **Lock check**: `PDELSTATUS1` bit 1 (packet delineator) must set within 400 ms. Demod locks without it were false (wrong SR, no MODCOD, about 5 dB).
+
+Readout after the lock:
+
+| Value | Source | Checked against EBSpro |
+|---|---|---|
+| Carrier IF | tuned IF + `CFR` offset (a positive offset = above the tuned IF) | yes, within 15 kHz |
+| Symbol rate | `SFR` × 135 MHz / 2^32, plus `SFR` × `TMGREG` / 2^29 | yes, within 6 kS/s at 49 MS/s |
+| MODCOD | `DMDMODCOD` bits 6:2, the most common of 12 reads (ACM) | CCM yes; ACM changes from frame to frame |
+| Pilots, short frames | `DMDMODCOD` bits 0 and 1 | yes |
+| Roll-off | `TMGOBS` bits 7:6 (00 = 0.35, 01 = 0.25, 10 = 0.20, 11 = "Auto") | yes |
+| CCM/ACM, SIS/MIS | `MATSTR1` bits 4 and 5 | yes |
+| Spectral inversion | `SPECINV_DEMOD`, `0xF224` bit 7 | yes (12554 inverted, others normal) |
+| SNR | own fit: 67.3 − 15.5 × log10(`NNOSPLHT`) | yes, near 12-14 dB only |
+| RF level | own fit: 0.00308 × `AGCIQIN` − 149.1 dBm | yes, -39 to -50 dBm only |
+| DVB-S FEC | `VITCURPUN` bits 4:0 | no DVB-S carrier to test |
+
+Open items: the MIS stream count (`MATSTR0` changes on every read), the ACM bit rate (the table uses one MODCOD), more calibration points for SNR and level, a DVB-S test, and a test after a power cycle (cold demod).

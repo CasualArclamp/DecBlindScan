@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use dbs_core::{Frontend, Lnb, Pol, ScanRange, SignalInfo};
+use dbs_core::{BlindMode, Frontend, Lnb, Pol, ScanRange, SignalInfo};
 use eframe::egui::{self, Color32, RichText};
 
 use crate::discover::{self, Discover};
@@ -37,6 +37,8 @@ pub struct Start {
     pub scan: bool,
     pub tune: bool,
     pub rfscan: bool,
+    /// Blindscan 1 instead of Blindscan 2.
+    pub mode1: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +91,7 @@ pub struct App {
     tab: Tab,
     discover: Discover,
     rf: RfScan,
+    blind_mode: BlindMode,
     rf_scanning: Option<ScanState>,
     log: Vec<String>,
     /// The last line of the output panel.
@@ -227,6 +230,11 @@ impl App {
             },
             discover: Discover::default(),
             rf: RfScan::default(),
+            blind_mode: if start.mode1 {
+                BlindMode::Frequencies
+            } else {
+                BlindMode::Device
+            },
             rf_scanning: None,
             log: first_log,
             output: String::new(),
@@ -320,8 +328,12 @@ impl App {
             range: 0,
             at_khz: ranges[0].start_khz,
         });
+        if self.blind_mode == BlindMode::Frequencies {
+            self.rf.clear();
+        }
         self.worker.send(Job::Scan {
             lnb: self.lnb,
+            mode: self.blind_mode,
             ranges,
         });
     }
@@ -372,6 +384,10 @@ impl App {
                     if let Some(st) = &mut self.rf_scanning {
                         st.range = range;
                         st.at_khz = point.rf_khz;
+                        let pol = st.ranges[range.min(st.ranges.len() - 1)].pol;
+                        self.rf.push(range, pol, point);
+                    } else if let Some(st) = &self.scanning {
+                        // Blindscan 1 sweeps first: keep the trace for the RF Scan tab.
                         let pol = st.ranges[range.min(st.ranges.len() - 1)].pol;
                         self.rf.push(range, pol, point);
                     }
@@ -466,6 +482,18 @@ impl App {
             {
                 self.tab = Tab::Satellite;
             }
+            ui.separator();
+            let running = self.scanning.is_some();
+            ui.add_enabled_ui(!running, |ui| {
+                egui::ComboBox::from_id_salt("blindmode")
+                    .width(200.0)
+                    .selected_text(self.blind_mode.label())
+                    .show_ui(ui, |ui| {
+                        for m in BlindMode::ALL {
+                            ui.selectable_value(&mut self.blind_mode, m, m.label());
+                        }
+                    });
+            });
         });
         ui.horizontal(|ui| {
             let running = self.scanning.is_some();

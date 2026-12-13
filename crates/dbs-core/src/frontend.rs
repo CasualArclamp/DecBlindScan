@@ -20,6 +20,29 @@ impl ScanRange {
     }
 }
 
+/// How a blind scan finds the carriers (EBSpro's two methods).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlindMode {
+    /// Blindscan 1: the program picks the frequencies (RF scan peaks) and the
+    /// demodulator tries a blind lock at each one.
+    Frequencies,
+    /// Blindscan 2: the program steps the tuner and the demodulator searches
+    /// the full tuner bandwidth itself.
+    #[default]
+    Device,
+}
+
+impl BlindMode {
+    pub const ALL: [BlindMode; 2] = [BlindMode::Frequencies, BlindMode::Device];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BlindMode::Frequencies => "Blindscan 1 (RF peaks)",
+            BlindMode::Device => "Blindscan 2 (demod search)",
+        }
+    }
+}
+
 /// What a scan reports while it runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScanEvent {
@@ -29,6 +52,8 @@ pub enum ScanEvent {
     },
     Found(Carrier),
     Log(String),
+    /// One RF scan point (Blindscan 1 sweeps the range first).
+    Rf(RfPoint),
 }
 
 /// The demodulator status, as the EBSpro status bar shows it.
@@ -84,6 +109,7 @@ pub trait Frontend: Send {
         &mut self,
         lnb: &Lnb,
         range: &ScanRange,
+        mode: BlindMode,
         event: &mut dyn FnMut(ScanEvent) -> bool,
     ) -> Result<(), String>;
 

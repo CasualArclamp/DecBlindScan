@@ -8,12 +8,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use dbs_core::{Carrier, Frontend, Lnb, RfPoint, ScanEvent, ScanRange, SignalInfo};
+use dbs_core::{BlindMode, Carrier, Frontend, Lnb, RfPoint, ScanEvent, ScanRange, SignalInfo};
 
 pub enum Job {
     Scan {
         lnb: Lnb,
         ranges: Vec<ScanRange>,
+        mode: BlindMode,
     },
     Tune {
         lnb: Lnb,
@@ -93,7 +94,7 @@ impl Worker {
                     busy2.store(true, Ordering::Relaxed);
                     stop2.store(false, Ordering::Relaxed);
                     match job {
-                        Job::Scan { lnb, ranges } => {
+                        Job::Scan { lnb, ranges, mode } => {
                             tuned = false;
                             let t0 = Instant::now();
                             let mut stopped = false;
@@ -104,7 +105,7 @@ impl Worker {
                                     range.stop_khz / 1000,
                                     range.pol.label()
                                 )));
-                                let r = fe.blind_scan(&lnb, range, &mut |e| {
+                                let r = fe.blind_scan(&lnb, range, mode, &mut |e| {
                                     if stop2.load(Ordering::Relaxed) {
                                         return false;
                                     }
@@ -114,6 +115,9 @@ impl Worker {
                                         }
                                         ScanEvent::Found(c) => send(Event::Found(c)),
                                         ScanEvent::Log(s) => send(Event::Log(s)),
+                                        ScanEvent::Rf(point) => {
+                                            send(Event::RfPoint { range: i, point })
+                                        }
                                     }
                                 });
                                 if let Err(e) = r {

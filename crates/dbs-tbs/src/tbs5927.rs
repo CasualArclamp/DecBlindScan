@@ -5,12 +5,18 @@
 //! Do not use the 5927 while EBSpro (or any other BDA program) has it open:
 //! both programs then write the same registers.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dbs_core::frontend::rf_steps;
-use dbs_core::{Carrier, Frontend, Lnb, Pol, RfPoint, ScanEvent, ScanRange, SignalInfo};
+use dbs_core::lnb::IF_MAX_KHZ;
+use dbs_core::peaks::{Candidate, candidates};
+use dbs_core::{
+    BlindMode, Carrier, Coding, Fec, Frontend, Lnb, Modulation, Pol, RfPoint, RollOff, ScanEvent,
+    ScanRange, SignalInfo, Standard, dvbs2,
+};
 
 use crate::ks;
 use crate::qbox::{Qbox, STV0910_ADDR as D};
@@ -28,6 +34,96 @@ const POWERI: u16 = 0xF20A;
 const SCAN_CUTOFF_MHZ: u32 = 5;
 /// `POWERI` while the AGC regulates (measured, about 145).
 const POWER_TARGET: f32 = 145.0;
+
+/// STV0910 master clock (SFRINIT 0x0E38 = 7498 kS/s in the EBSpro lock dump).
+const MCLK: f64 = 135e6;
+// Demod path 2 registers (docs/research/tbs-bda-and-stv0910.md, section 4.4).
+const DEMOD: u16 = 0xF210;
+const DMDMODCOD: u16 = 0xF211;
+const DSTATUS: u16 = 0xF212;
+const DMDCFGMD: u16 = 0xF214;
+const DMDISTATE: u16 = 0xF216;
+const DMDSTATE: u16 = 0xF21B;
+const SPECINV: u16 = 0xF224;
+const CARCFG: u16 = 0xF238;
+const CFRUP: u16 = 0xF242;
+const CFRLOW: u16 = 0xF246;
+const CFRINIT: u16 = 0xF248;
+const CFR: u16 = 0xF24C;
+const SFRINIT: u16 = 0xF25E;
+const SFRUP: u16 = 0xF260;
+const SFRLOW: u16 = 0xF262;
+const SFR: u16 = 0xF264;
+const TMGREG: u16 = 0xF268;
+const TMGOBS: u16 = 0xF26D;
+const NNOSDATAT: u16 = 0xF280;
+const VITCURPUN: u16 = 0xF33A;
+const MATSTR: u16 = 0xF360;
+/// Blindscan 2: tuner cutoff (72 MHz wide) and the search span on each side.
+const WIDE_CUTOFF_MHZ: u32 = 36;
+const WINDOW_KHZ: i32 = 30_000;
+/// Blindscan 2: the next window starts this far below the end of the last one.
+const WINDOW_OVERLAP_KHZ: u32 = 10_000;
+/// Time for one blind search. A present carrier locked in 50-120 ms in the tests.
+const SEARCH_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// SNR in dB from `NNOSPLHT` (PL-header noise). Own fit to EBSpro on three
+/// carriers (13.6, 12.0 and 12.1 dB, 2026-12-13): good near 12-14 dB only.
+pub fn snr_db(nnosplht: f64) -> f32 {
+    (67.3 - 15.5 * nnosplht.max(1.0).log10()) as f32
+}
+
+/// RF level in dBm from `AGCIQIN` after a lock. Own fit to EBSpro on the same
+/// three carriers (-39, -45 and -50 dBm).
+pub fn rf_dbm(agciqin: u16) -> f32 {
+    (f64::from(agciqin) * 0.00308 - 149.1) as f32
+}
+
+/// DVB-S code rate from `VITCURPUN` bits 4:0. Not checked on a real DVB-S carrier.
+fn dvbs_fec(v: u8) -> Option<Fec> {
+    Some(match v & 0x1F {
+        0x0D => Fec::R1_2,
+        0x12 => Fec::R2_3,
+        0x15 => Fec::R3_4,
+        0x18 => Fec::R5_6,
+        0x19 => Fec::R6_7,
+        0x1A => Fec::R7_8,
+        _ => return None,
+    })
+}
+
+/// RF frequency of an IF inside one range (the reverse of `Lnb::tune`).
+fn rf_of(lnb: &Lnb, range: &ScanRange, if_khz: u32) -> u32 {
+    let t = lnb.tune(range.start_khz);
+    if t.inverted {
+        let lo = range.start_khz + t.if_khz;
+        lo - if_khz
+    } else {
+        let lo = range.start_khz - t.if_khz;
+        lo + if_khz
+    }
+}
+
+/// Two reports of one carrier (overlapping windows, sub-ranges).
+fn same(a: &Carrier, b: &Carrier) -> bool {
+    a.freq_khz.abs_diff(b.freq_khz) < (a.symbol_rate.max(b.symbol_rate) / 4000).max(1_000)
+}
+
+/// One blind-search lock: carrier offset from the tuned IF, and symbol rate.
+#[derive(Debug, Clone, Copy)]
+struct Lock {
+    offset_khz: f64,
+    sr: f64,
+    ms: u32,
+    /// The stream layer locked too (DVB-S2 packet delineator, DVB-S Viterbi).
+    /// A demod lock without it was a false lock in the tests (2026-12-13).
+    valid: bool,
+}
+
+const PDELSTATUS1: u16 = 0xF369;
+const VSTATUSVIT: u16 = 0xF33E;
+/// Time for the stream layer to lock after the demod lock.
+const STREAM_TIMEOUT: Duration = Duration::from_millis(400);
 
 /// True when a TBS 5927 tuner filter is present.
 pub fn present() -> bool {
@@ -49,6 +145,361 @@ impl Tbs5927 {
         Ok(Self {
             q: Qbox::open(PID)?,
         })
+    }
+
+    fn w(&self, reg: u16, v: u8) -> io::Result<()> {
+        self.q.write_regs(D, reg, &[v])
+    }
+
+    fn r(&self, reg: u16) -> io::Result<u8> {
+        self.q.read_reg(D, reg)
+    }
+
+    fn r16(&self, reg: u16) -> io::Result<[u8; 2]> {
+        let mut b = [0u8; 2];
+        self.q.read_regs(D, reg, &mut b)?;
+        Ok(b)
+    }
+
+    /// Stop the demod and tune the STV6120 to one IF. `regs` holds the tuner block.
+    fn tune_if(&self, regs: &mut [u8; 7], if_khz: u32, cutoff_mhz: u32) -> io::Result<()> {
+        self.w(DMDISTATE, 0x5C)?;
+        self.w(I2CRPT, (RPT_CLOSED & !0x86) | 0x80)?;
+        *regs = stv6120::lo_regs(*regs, if_khz, cutoff_mhz);
+        let r = self
+            .q
+            .write_regs8(T, TUNER1, regs)
+            .and_then(|_| self.q.read_reg8(T, TUNER1 + 6).map(|_| ()));
+        regs[6] &= !0x06;
+        self.w(I2CRPT, RPT_CLOSED)?;
+        r
+    }
+
+    /// One blind search around the tuned IF. The carrier search runs from
+    /// `cfr_low_khz` to `cfr_up_khz` (offsets from the tuned IF).
+    fn search(
+        &self,
+        sr_guess: f64,
+        sr_max: f64,
+        cfr_low_khz: i32,
+        cfr_up_khz: i32,
+    ) -> io::Result<Option<Lock>> {
+        let cfr = |khz: i32| (((i64::from(khz)) << 16) / 135_000).clamp(-0x7FFF, 0x7FFF) as i16;
+        let sfr = |sps: f64| ((sps * 65536.0 / MCLK).round() as u16).clamp(1, 0x7FFF);
+        // Automatic roll-off; DVB-S2 + DVB-S + scan + carrier autoscan.
+        self.w(DEMOD, self.r(DEMOD)? & 0x7F)?;
+        self.w(DMDCFGMD, self.r(DMDCFGMD)? | 0xF0)?;
+        self.w(DMDISTATE, 0x1F)?;
+        self.w(CARCFG, 0x46)?;
+        self.q
+            .write_regs(D, CFRUP, &cfr(cfr_up_khz).to_be_bytes())?;
+        self.q
+            .write_regs(D, CFRLOW, &cfr(cfr_low_khz).to_be_bytes())?;
+        // Start at zero offset when it is inside the span, else at the low end.
+        self.q.write_regs(
+            D,
+            CFRINIT,
+            &cfr(0.clamp(cfr_low_khz, cfr_up_khz.max(cfr_low_khz))).to_be_bytes(),
+        )?;
+        self.q
+            .write_regs(D, SFRINIT, &sfr(sr_guess).to_be_bytes())?;
+        self.q.write_regs(D, SFRUP, &sfr(sr_max).to_be_bytes())?;
+        self.q.write_regs(D, SFRLOW, &sfr(1e6).to_be_bytes())?;
+        self.w(DMDISTATE, 0x00)?;
+        let t0 = Instant::now();
+        while t0.elapsed() < SEARCH_TIMEOUT {
+            // DSTATUS bit 3: definitive lock.
+            if self.r(DSTATUS)? & 0x08 != 0 {
+                let ms = t0.elapsed().as_millis() as u32;
+                let mut sf = [0u8; 4];
+                self.q.read_regs(D, SFR, &mut sf)?;
+                let mut tg = [0u8; 3];
+                self.q.read_regs(D, TMGREG, &mut tg)?;
+                let sr0 = f64::from(u32::from_be_bytes(sf)) * MCLK / 4_294_967_296.0;
+                let tmg = f64::from(i32::from_be_bytes([tg[0], tg[1], tg[2], 0]) >> 8);
+                let c = self.r16(CFR)?;
+                let dvbs = self.r(DMDSTATE)? & 0x20 != 0;
+                let t1 = Instant::now();
+                let valid = loop {
+                    // PDELSTATUS1 bit 1: packet delineator lock. VSTATUSVIT bit 3:
+                    // Viterbi lock (DVB-S; not checked on a real DVB-S carrier).
+                    let ok = if dvbs {
+                        self.r(VSTATUSVIT)? & 0x08 != 0
+                    } else {
+                        self.r(PDELSTATUS1)? & 0x02 != 0
+                    };
+                    if ok || t1.elapsed() > STREAM_TIMEOUT {
+                        break ok;
+                    }
+                };
+                return Ok(Some(Lock {
+                    offset_khz: f64::from(i16::from_be_bytes(c)) * 135_000.0 / 65536.0,
+                    sr: sr0 + sr0 * tmg / 536_870_912.0,
+                    ms,
+                    valid,
+                }));
+            }
+        }
+        self.w(DMDISTATE, 0x5C)?;
+        Ok(None)
+    }
+
+    /// Read the parameters of the locked carrier. `if_khz` is the tuned IF.
+    fn describe(
+        &self,
+        lnb: &Lnb,
+        range: &ScanRange,
+        if_khz: u32,
+        lock: Lock,
+    ) -> io::Result<Carrier> {
+        let carrier_if = (f64::from(if_khz) + lock.offset_khz).round() as u32;
+        let freq_khz = rf_of(lnb, range, carrier_if);
+        thread::sleep(Duration::from_millis(150));
+        let dvbs = self.r(DMDSTATE)? & 0x20 != 0;
+        // ACM changes the MODCOD from frame to frame: take the most common one.
+        let mut seen: BTreeMap<u8, u32> = BTreeMap::new();
+        let mut short = false;
+        let mut pilots = false;
+        for _ in 0..12 {
+            let m = self.r(DMDMODCOD)?;
+            if (m >> 2) & 0x1F != 0 {
+                *seen.entry((m >> 2) & 0x1F).or_insert(0) += 1;
+                short = m & 2 != 0;
+                pilots = m & 1 != 0;
+            }
+        }
+        let mc = seen
+            .iter()
+            .max_by_key(|(_, n)| **n)
+            .map(|(m, _)| *m)
+            .unwrap_or(0);
+        let ma = self.r16(MATSTR)?;
+        let tmgobs = self.r(TMGOBS)?;
+        let inverted = self.r(SPECINV)? & 0x80 != 0;
+        let mut noise = 0.0;
+        for _ in 0..6 {
+            let mut b = [0u8; 6];
+            self.q.read_regs(D, NNOSDATAT, &mut b)?;
+            // DVB-S has no PL header: use the data noise there.
+            let (hi, lo) = if dvbs { (b[0], b[1]) } else { (b[4], b[5]) };
+            noise += f64::from(u16::from_be_bytes([hi, lo]));
+        }
+        let agc = u16::from_be_bytes(self.r16(0xF20E)?);
+        let (standard, modulation, fec, coding, roll_off, streams) = if dvbs {
+            let fec = dvbs_fec(self.r(VITCURPUN)?);
+            (
+                Standard::DvbS,
+                Modulation::Qpsk,
+                fec,
+                Coding::Ccm,
+                Some(RollOff::R35),
+                0,
+            )
+        } else {
+            let (m, f) = dvbs2::modcod(mc).map_or((Modulation::Qpsk, None), |(m, f)| (m, Some(f)));
+            // MATYPE-1: bit 5 = single stream, bit 4 = CCM, bits 1:0 = roll-off.
+            let ccm = ma[0] & 0x10 != 0;
+            let single = ma[0] & 0x20 != 0;
+            let ro = match (tmgobs >> 6) & 3 {
+                0 => Some(RollOff::R35),
+                1 => Some(RollOff::R25),
+                2 => Some(RollOff::R20),
+                _ => None,
+            };
+            let coding = if ccm { Coding::Ccm } else { Coding::Acm };
+            // A MIS count needs a pass over the ISIs; 1 marks "MIS, count not read".
+            (Standard::DvbS2, m, f, coding, ro, u8::from(!single))
+        };
+        Ok(Carrier {
+            freq_khz,
+            pol: range.pol,
+            symbol_rate: lock.sr.round() as u32,
+            standard,
+            modulation,
+            fec,
+            inverted,
+            roll_off,
+            pilots: (!dvbs).then_some(pilots),
+            coding,
+            short_frames: short,
+            rf_level_dbm: rf_dbm(agc),
+            snr_db: snr_db(noise / 6.0),
+            streams,
+            ber: 0.0,
+            lock_ms: Some(lock.ms),
+        })
+    }
+
+    /// The RF part of a range as IF: (if_lo, if_hi, tone, inverted).
+    fn if_span(lnb: &Lnb, range: &ScanRange) -> Option<(u32, u32, bool, bool)> {
+        let s = rf_steps(lnb, range, 1_000);
+        let (a, b) = (s.first()?, s.last()?);
+        if a.2 != b.2 {
+            return None;
+        }
+        let inv = lnb.tune(a.0).inverted;
+        Some((a.1.min(b.1), a.1.max(b.1), a.2, inv))
+    }
+
+    /// Blindscan 2: step the tuner, let the demod search each 60 MHz window.
+    fn scan_device(
+        &self,
+        lnb: &Lnb,
+        range: &ScanRange,
+        regs: &mut [u8; 7],
+        event: &mut dyn FnMut(ScanEvent) -> bool,
+    ) -> Result<(), String> {
+        let (if_lo, if_hi, _, _) = Self::if_span(lnb, range)
+            .ok_or("A range must not cross the 22 kHz band switch. Split it into two ranges.")?;
+        let mut found: Vec<Carrier> = Vec::new();
+        // Everything below `next` (IF, kHz) has been searched.
+        let mut next = if_lo;
+        while next < if_hi {
+            let centre = (next + WINDOW_KHZ as u32).min(IF_MAX_KHZ);
+            if !event(ScanEvent::Progress {
+                at_khz: rf_of(lnb, range, next),
+            }) {
+                return Ok(());
+            }
+            self.tune_if(regs, centre, WIDE_CUTOFF_MHZ).map_err(err)?;
+            let mut low = next as i32 - centre as i32;
+            let mut locks = 0;
+            let reached = loop {
+                if low >= WINDOW_KHZ || locks >= 12 {
+                    break centre as i32 + low;
+                }
+                let Some(lock) = self
+                    .search(20e6, 2.0 * f64::from(WINDOW_KHZ) * 1000.0, low, WINDOW_KHZ)
+                    .map_err(err)?
+                else {
+                    break centre as i32 + WINDOW_KHZ;
+                };
+                locks += 1;
+                if !lock.valid {
+                    let rf = rf_of(
+                        lnb,
+                        range,
+                        (f64::from(centre) + lock.offset_khz).round() as u32,
+                    );
+                    event(ScanEvent::Log(format!(
+                        "False lock at {:.3} MHz (SR {:.0} kS/s): no stream lock",
+                        f64::from(rf) / 1000.0,
+                        lock.sr / 1000.0
+                    )));
+                    low += 3_000;
+                    continue;
+                }
+                let half = (lock.sr * 1.35 / 2000.0) as i32;
+                let off = lock.offset_khz.round() as i32;
+                // Move past this carrier, and at least 2 MHz on.
+                low = (off + half + 1_000).max(low + 2_000);
+                let c = self.describe(lnb, range, centre, lock).map_err(err)?;
+                if (range.start_khz..=range.stop_khz).contains(&c.freq_khz)
+                    && !found.iter().any(|o| same(o, &c))
+                {
+                    found.push(c.clone());
+                    if !event(ScanEvent::Found(c)) {
+                        return Ok(());
+                    }
+                }
+            };
+            // A carrier cut by the filter edge gets a second chance in the next window.
+            next = (reached as u32)
+                .saturating_sub(WINDOW_OVERLAP_KHZ)
+                .max(next + WINDOW_OVERLAP_KHZ);
+            if centre >= IF_MAX_KHZ && reached as u32 >= IF_MAX_KHZ {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Blindscan 1: RF scan, then a blind lock at each peak.
+    fn scan_frequencies(
+        &mut self,
+        lnb: &Lnb,
+        range: &ScanRange,
+        regs: &mut [u8; 7],
+        event: &mut dyn FnMut(ScanEvent) -> bool,
+    ) -> Result<(), String> {
+        let mut pts = Vec::new();
+        for (rf_khz, if_khz, _) in rf_steps(lnb, range, 2_000) {
+            let level = self.level_at(regs, if_khz).map_err(err)?;
+            let p = RfPoint { rf_khz, level };
+            pts.push(p);
+            if !event(ScanEvent::Rf(p)) || !event(ScanEvent::Progress { at_khz: rf_khz }) {
+                return Ok(());
+            }
+        }
+        let mut queue: Vec<Candidate> = candidates(&pts, 3.0);
+        event(ScanEvent::Log(format!(
+            "RF scan: {} candidates: {}",
+            queue.len(),
+            queue
+                .iter()
+                .map(|c| format!("{}/{}", c.centre_khz / 1000, c.width_khz / 1000))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )));
+        queue.reverse();
+        let mut found: Vec<Carrier> = Vec::new();
+        while let Some(cand) = queue.pop() {
+            if !event(ScanEvent::Progress {
+                at_khz: cand.centre_khz,
+            }) {
+                return Ok(());
+            }
+            let if_khz = lnb.tune(cand.centre_khz).if_khz;
+            let half = cand.width_khz / 2;
+            let cutoff = (half / 1000 + 4).clamp(5, WIDE_CUTOFF_MHZ);
+            self.tune_if(regs, if_khz, cutoff).map_err(err)?;
+            let span = ((half + 2_000) as i32).min(cutoff as i32 * 1000);
+            let sr_guess = (f64::from(cand.width_khz) * 1000.0 / 1.25).min(45e6);
+            let Some(lock) = self
+                .search(
+                    sr_guess,
+                    f64::from(cand.width_khz) * 1100.0 + 2e6,
+                    -span,
+                    span,
+                )
+                .map_err(err)?
+                .filter(|l| l.valid)
+            else {
+                event(ScanEvent::Log(format!(
+                    "No lock at {} MHz ({} MHz wide)",
+                    cand.centre_khz / 1000,
+                    cand.width_khz / 1000
+                )));
+                continue;
+            };
+            let c = self.describe(lnb, range, if_khz, lock).map_err(err)?;
+            // Try the parts of the candidate that this carrier does not cover.
+            let bw = (c.width_hz() / 1000.0) as u32;
+            let (c_lo, c_hi) = (c.freq_khz.saturating_sub(bw / 2), c.freq_khz + bw / 2);
+            let (k_lo, k_hi) = (cand.centre_khz - half, cand.centre_khz + half);
+            for (a, b) in [(k_lo, c_lo), (c_hi, k_hi)] {
+                if b > a + 4_000 {
+                    queue.push(Candidate {
+                        centre_khz: a + (b - a) / 2,
+                        width_khz: b - a,
+                    });
+                }
+            }
+            if found.iter().any(|o| same(o, &c)) {
+                event(ScanEvent::Log(format!(
+                    "{} MHz ({} MHz wide): locked again on {:.3} MHz",
+                    cand.centre_khz / 1000,
+                    cand.width_khz / 1000,
+                    c.freq_mhz()
+                )));
+            } else {
+                found.push(c.clone());
+                if !event(ScanEvent::Found(c)) {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
     }
 
     fn lnb_for(&self, pol: Pol) -> io::Result<()> {
@@ -131,11 +582,42 @@ impl Frontend for Tbs5927 {
 
     fn blind_scan(
         &mut self,
-        _lnb: &Lnb,
-        _range: &ScanRange,
-        _event: &mut dyn FnMut(ScanEvent) -> bool,
+        lnb: &Lnb,
+        range: &ScanRange,
+        mode: BlindMode,
+        event: &mut dyn FnMut(ScanEvent) -> bool,
     ) -> Result<(), String> {
-        Err("Blind scan on the TBS 5927 is not written yet. Use the RF Scan tab.".into())
+        let Some((_, _, tone, _)) = Self::if_span(lnb, range) else {
+            return Err(format!(
+                "{}-{} MHz: the range is outside the tuner IF range, or it crosses the 22 kHz switch. \
+                 Split it at {} MHz.",
+                range.start_khz / 1000,
+                range.stop_khz / 1000,
+                lnb.switch_khz / 1000
+            ));
+        };
+        self.lnb_for(range.pol).map_err(err)?;
+        self.q.set_22k(tone).map_err(err)?;
+        thread::sleep(Duration::from_millis(300));
+        let (saved, agc1cn) = match self.sweep_begin() {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = self.q.set_lnb_power(None);
+                return Err(e);
+            }
+        };
+        self.w(I2CRPT, RPT_CLOSED).map_err(err)?;
+        let mut regs = saved;
+        let r = match mode {
+            BlindMode::Device => self.scan_device(lnb, range, &mut regs, event),
+            BlindMode::Frequencies => {
+                self.w(I2CRPT, (RPT_CLOSED & !0x86) | 0x80).map_err(err)?;
+                self.scan_frequencies(lnb, range, &mut regs, event)
+            }
+        };
+        let _ = self.w(DMDISTATE, 0x5C);
+        self.sweep_end(saved, agc1cn);
+        r
     }
 
     fn tune(&mut self, _lnb: &Lnb, _carrier: &Carrier) -> Result<SignalInfo, String> {

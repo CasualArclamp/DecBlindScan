@@ -69,6 +69,44 @@ pub fn useful_bitrate(
 }
 
 /// DVB-S bit rate in bit/s: QPSK, inner rate, RS(204,188) (EN 300 421 clause 4).
+/// DVB-S2 MODCOD number (EN 302 307-1 table 12) to modulation and code rate.
+/// 0 is a dummy frame; 29-31 are reserved.
+pub fn modcod(n: u8) -> Option<(Modulation, Fec)> {
+    use Fec::*;
+    use Modulation::*;
+    Some(match n {
+        1 => (Qpsk, R1_4),
+        2 => (Qpsk, R1_3),
+        3 => (Qpsk, R2_5),
+        4 => (Qpsk, R1_2),
+        5 => (Qpsk, R3_5),
+        6 => (Qpsk, R2_3),
+        7 => (Qpsk, R3_4),
+        8 => (Qpsk, R4_5),
+        9 => (Qpsk, R5_6),
+        10 => (Qpsk, R8_9),
+        11 => (Qpsk, R9_10),
+        12 => (Psk8, R3_5),
+        13 => (Psk8, R2_3),
+        14 => (Psk8, R3_4),
+        15 => (Psk8, R5_6),
+        16 => (Psk8, R8_9),
+        17 => (Psk8, R9_10),
+        18 => (Apsk16, R2_3),
+        19 => (Apsk16, R3_4),
+        20 => (Apsk16, R4_5),
+        21 => (Apsk16, R5_6),
+        22 => (Apsk16, R8_9),
+        23 => (Apsk16, R9_10),
+        24 => (Apsk32, R3_4),
+        25 => (Apsk32, R4_5),
+        26 => (Apsk32, R5_6),
+        27 => (Apsk32, R8_9),
+        28 => (Apsk32, R9_10),
+        _ => return None,
+    })
+}
+
 pub fn dvbs_bitrate(symbol_rate: f64, fec: Fec) -> f64 {
     symbol_rate * 2.0 * fec.ratio() * 188.0 / 204.0
 }

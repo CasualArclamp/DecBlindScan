@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::carrier::{Carrier, Coding, Fec, Modulation, Pol, RollOff, Standard};
-use crate::frontend::{Frontend, RfPoint, ScanEvent, ScanRange, SignalInfo, rf_steps};
+use crate::frontend::{BlindMode, Frontend, RfPoint, ScanEvent, ScanRange, SignalInfo, rf_steps};
 use crate::lnb::Lnb;
 
 pub struct SimFrontend {
@@ -273,6 +273,7 @@ impl Frontend for SimFrontend {
         &mut self,
         lnb: &Lnb,
         range: &ScanRange,
+        _mode: BlindMode,
         event: &mut dyn FnMut(ScanEvent) -> bool,
     ) -> Result<(), String> {
         let mut pending: Vec<&Carrier> = self
@@ -371,7 +372,7 @@ mod tests {
             pol: Pol::V,
         };
         let mut found = Vec::new();
-        fe.blind_scan(&Lnb::default(), &range, &mut |e| {
+        fe.blind_scan(&Lnb::default(), &range, BlindMode::Device, &mut |e| {
             if let ScanEvent::Found(c) = e {
                 found.push(c.freq_khz);
             }
@@ -409,7 +410,7 @@ mod tests {
             pol: Pol::V,
         };
         let mut steps = 0;
-        fe.blind_scan(&Lnb::default(), &range, &mut |_| {
+        fe.blind_scan(&Lnb::default(), &range, BlindMode::Device, &mut |_| {
             steps += 1;
             steps < 10
         })

@@ -11,8 +11,9 @@ pub mod carrier;
 pub mod dvbs2;
 pub mod frontend;
 pub mod lnb;
+pub mod peaks;
 pub mod sim;
 
 pub use carrier::{Carrier, Coding, Fec, Modulation, Pol, RollOff, Standard};
-pub use frontend::{Frontend, RfPoint, ScanEvent, ScanRange, SignalInfo};
+pub use frontend::{BlindMode, Frontend, RfPoint, ScanEvent, ScanRange, SignalInfo};
 pub use lnb::Lnb;
