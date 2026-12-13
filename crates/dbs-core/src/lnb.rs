@@ -1,8 +1,10 @@
 // made by CasualArclamp
 //! Universal LNB arithmetic: RF to IF, the 22 kHz band switch, and C band inversion.
 
+use serde::{Deserialize, Serialize};
+
 /// The switch in front of the LNB (EN 50017 / Eutelsat DiSEqC 1.0, 1.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Diseqc {
     /// No switch: nothing is sent.
     #[default]
@@ -44,7 +46,7 @@ impl Diseqc {
 
 /// LNB local oscillators, all in kHz. A single-LO LNB has `lof_high == lof_low`
 /// and `switch_khz == 0`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lnb {
     pub lof_low_khz: u32,
     pub lof_high_khz: u32,

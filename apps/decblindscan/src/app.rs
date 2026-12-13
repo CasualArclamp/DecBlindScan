@@ -27,12 +27,8 @@ enum Tab {
 }
 
 /// One row of the scan-range list in the Satellite tab.
-struct RangeRow {
-    enabled: bool,
-    start_mhz: f64,
-    stop_mhz: f64,
-    pol: Pol,
-}
+/// A scan range row of the Satellite tab (as saved in the settings).
+type RangeRow = crate::settings::SavedRange;
 
 /// What to do at start (command-line flags).
 pub struct Start {
@@ -55,6 +51,11 @@ pub struct Start {
     pub satellite_tab: bool,
     /// The row (sorted by frequency) that `--tune` tunes.
     pub tune_index: usize,
+    /// The settings file as loaded, and an error from the load.
+    pub settings: crate::settings::Settings,
+    pub settings_error: Option<String>,
+    /// Do not write the settings file (unattended runs without `DBS_SETTINGS`).
+    pub no_save: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +102,13 @@ pub struct App {
     dev: Device,
     tbs_present: bool,
     device: String,
-    satellite: String,
+    /// The satellites and the other saved settings; the current entry's
+    /// LNB, ranges and carriers live in `lnb`, `ranges` and `discover`.
+    settings: crate::settings::Settings,
+    /// The JSON last written, to write only on a change.
+    saved_json: String,
+    last_save: Instant,
+    no_save: bool,
     lnb: Lnb,
     ranges: Vec<RangeRow>,
     tab: Tab,
@@ -205,13 +212,17 @@ impl App {
         theme::apply(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let tbs_present = tbs_present();
-        let mut dev = match start.device.as_deref() {
+        let settings = start.settings.clone();
+        let mut dev = match start.device.as_deref().or(settings.device.as_deref()) {
             Some("sim") => Device::Sim,
             Some("tbs") => Device::Tbs5927,
             _ if tbs_present => Device::Tbs5927,
             _ => Device::Sim,
         };
         let mut first_log = Vec::new();
+        if let Some(e) = &start.settings_error {
+            first_log.push(format!("Settings: {e}"));
+        }
         let fe = open_frontend(dev).unwrap_or_else(|e| {
             first_log.push(format!("Error: {e}. The simulated receiver is used."));
             dev = Device::Sim;
@@ -220,38 +231,25 @@ impl App {
         let device = fe.name();
         let c2 = ctx.clone();
         let worker = Worker::start(fe, move || c2.request_repaint());
-        // A universal LNB, high band (LO 10600 MHz, 22 kHz on): the owner's dish.
-        let lnb = Lnb {
-            diseqc: start.diseqc,
-            ..Lnb::default()
-        };
-        let (lo, hi) = (lnb.switch_khz, lnb.rf_span_khz().1);
+        // The satellite entry: its LNB (a `--diseqc` flag overrides the
+        // port), scan ranges and saved carriers.
+        let sat = settings.satellites[settings.satellite].clone();
+        let mut lnb = sat.lnb;
+        if start.diseqc != dbs_core::Diseqc::None {
+            lnb.diseqc = start.diseqc;
+        }
         let mut app = Self {
             worker,
             ctx,
             dev,
             tbs_present,
             device,
-            satellite: if dev == Device::Sim {
-                "Simulated sky".into()
-            } else {
-                String::new()
-            },
+            saved_json: serde_json::to_string(&settings).unwrap_or_default(),
+            settings,
+            last_save: Instant::now(),
+            no_save: start.no_save,
             lnb,
-            ranges: vec![
-                RangeRow {
-                    enabled: true,
-                    start_mhz: f64::from(lo) / 1000.0,
-                    stop_mhz: f64::from(hi) / 1000.0,
-                    pol: Pol::V,
-                },
-                RangeRow {
-                    enabled: false,
-                    start_mhz: f64::from(lo) / 1000.0,
-                    stop_mhz: f64::from(hi) / 1000.0,
-                    pol: Pol::H,
-                },
-            ],
+            ranges: sat.ranges.clone(),
             tab: if start.rfscan {
                 Tab::RfScan
             } else {
@@ -270,7 +268,7 @@ impl App {
             blind_mode: if start.mode1 {
                 BlindMode::Frequencies
             } else {
-                BlindMode::Device
+                start.settings.blind_mode
             },
             rf_scanning: None,
             log: first_log,
@@ -286,6 +284,7 @@ impl App {
         if start.satellite_tab {
             app.tab = Tab::Satellite;
         }
+        app.show_saved_carriers();
         if start.scan {
             app.start_scan();
         }
@@ -293,6 +292,91 @@ impl App {
             app.start_rf_scan();
         }
         app
+    }
+
+    fn sat(&self) -> &crate::settings::Satellite {
+        &self.settings.satellites[self.settings.satellite]
+    }
+
+    fn sat_title(&self) -> String {
+        self.sat().title()
+    }
+
+    /// Put the saved carriers of the current satellite in the Discover list.
+    fn show_saved_carriers(&mut self) {
+        self.discover.clear();
+        let sat = self.sat().clone();
+        for c in sat.carriers.clone() {
+            self.discover.push(c);
+        }
+        if let Some(t) = sat.scanned {
+            self.output = format!(
+                "{} | {} saved carriers from the scan {}",
+                sat.title(),
+                self.discover.carriers.len(),
+                crate::settings::age(t)
+            );
+        }
+    }
+
+    /// Copy the working LNB, ranges and app choices into the settings.
+    fn store_current(&mut self, ctx: &egui::Context) {
+        let i = self.settings.satellite;
+        let sat = &mut self.settings.satellites[i];
+        sat.lnb = self.lnb;
+        sat.ranges = self.ranges.clone();
+        self.settings.blind_mode = self.blind_mode;
+        self.settings.device = Some(match self.dev {
+            Device::Sim => "sim".into(),
+            Device::Tbs5927 => "tbs".into(),
+        });
+        // Outer position (the title bar's corner) and inner size, as the
+        // viewport builder takes them.
+        let (outer, inner) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
+        if let (Some(o), Some(r)) = (outer, inner) {
+            self.settings.window = Some([o.min.x, o.min.y, r.width(), r.height()]);
+        }
+    }
+
+    /// Write the settings file when something changed (checked once a
+    /// second, and at close).
+    fn autosave(&mut self, ctx: &egui::Context, force: bool) {
+        if !force && self.last_save.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_save = Instant::now();
+        self.store_current(ctx);
+        let json = serde_json::to_string(&self.settings).unwrap_or_default();
+        if json == self.saved_json || self.no_save {
+            return;
+        }
+        match self.settings.save() {
+            Ok(()) => self.saved_json = json,
+            Err(e) => {
+                self.saved_json = json;
+                self.log(format!("Error: settings: {e}"));
+            }
+        }
+    }
+
+    fn select_satellite(&mut self, i: usize) {
+        if i == self.settings.satellite || self.worker.busy() {
+            return;
+        }
+        let ctx = self.ctx.clone();
+        self.store_current(&ctx);
+        self.settings.satellite = i;
+        let sat = self.sat().clone();
+        self.lnb = sat.lnb;
+        self.ranges = sat.ranges;
+        self.signal = None;
+        self.tuned_name = None;
+        self.tuned_carrier = None;
+        self.modcods.clear();
+        self.output = format!("Satellite: {}", self.sat_title());
+        self.show_saved_carriers();
+        let t = self.sat_title();
+        self.log(format!("Satellite: {t}"));
     }
 
     fn select_device(&mut self, d: Device) {
@@ -424,7 +508,7 @@ impl App {
                     self.last_elapsed = elapsed;
                     self.output = format!(
                         "{} | {} | blind scan | {} @ {}{}",
-                        self.satellite,
+                        self.sat_title(),
                         self.device,
                         self.discover.carriers.len(),
                         hms(elapsed),
@@ -432,6 +516,10 @@ impl App {
                     );
                     let line = self.output.clone();
                     self.log(line);
+                    // The scan results stay with the satellite.
+                    let i = self.settings.satellite;
+                    self.settings.satellites[i].carriers = self.discover.carriers.clone();
+                    self.settings.satellites[i].scanned = Some(crate::settings::now());
                     if self.tune_after_scan && !self.discover.carriers.is_empty() {
                         self.tune(self.tune_index.min(self.discover.carriers.len() - 1));
                     }
@@ -513,7 +601,67 @@ impl App {
             }
             ui.separator();
             ui.label("Satellite");
-            ui.add(egui::TextEdit::singleline(&mut self.satellite).desired_width(f32::INFINITY));
+            let busy = self.worker.busy();
+            let mut pick = self.settings.satellite;
+            ui.add_enabled_ui(!busy, |ui| {
+                egui::ComboBox::from_id_salt("satellite")
+                    .width(260.0)
+                    .selected_text(self.sat_title())
+                    .show_ui(ui, |ui| {
+                        for (i, sat) in self.settings.satellites.iter().enumerate() {
+                            let n = sat.carriers.len();
+                            let text = if n > 0 {
+                                format!("{}  ({n})", sat.title())
+                            } else {
+                                sat.title()
+                            };
+                            ui.selectable_value(&mut pick, i, text);
+                        }
+                    });
+                if ui
+                    .button("+")
+                    .on_hover_text("Add a satellite (a copy of this LNB, no carriers)")
+                    .clicked()
+                {
+                    let mut new = crate::settings::Satellite::new("New satellite");
+                    new.lnb = self.lnb;
+                    new.ranges = self.ranges.clone();
+                    self.settings.satellites.push(new);
+                    pick = self.settings.satellites.len() - 1;
+                    self.tab = Tab::Satellite;
+                }
+                if ui
+                    .button("Rename")
+                    .on_hover_text("Name and position are in the Satellite tab")
+                    .clicked()
+                {
+                    self.tab = Tab::Satellite;
+                }
+                let can_delete = self.settings.satellites.len() > 1;
+                if ui
+                    .add_enabled(can_delete, egui::Button::new("Delete"))
+                    .on_hover_text("Delete this satellite and its saved carriers")
+                    .clicked()
+                {
+                    let i = self.settings.satellite;
+                    let gone = self.settings.satellites.remove(i).title();
+                    self.log(format!("Deleted satellite {gone}"));
+                    // Load the neighbour without storing the deleted entry.
+                    let j = i.min(self.settings.satellites.len() - 1);
+                    self.settings.satellite = j;
+                    let sat = self.sat().clone();
+                    self.lnb = sat.lnb;
+                    self.ranges = sat.ranges;
+                    self.tuned_name = None;
+                    self.tuned_carrier = None;
+                    self.signal = None;
+                    self.show_saved_carriers();
+                    pick = j;
+                }
+            });
+            if pick != self.settings.satellite {
+                self.select_satellite(pick);
+            }
         });
     }
 
@@ -521,7 +669,7 @@ impl App {
         ui.horizontal(|ui| {
             let n = self.discover.carriers.len();
             let tabs = [
-                (Tab::Satellite, format!("Satellite ({})", self.satellite)),
+                (Tab::Satellite, format!("Satellite ({})", self.sat_title())),
                 (Tab::Discover, format!("Discover ({n})")),
                 (Tab::RfScan, "RF Scan".to_string()),
                 (Tab::Iq, "I/Q".to_string()),
@@ -606,6 +754,26 @@ impl App {
     }
 
     fn satellite_tab(&mut self, ui: &mut egui::Ui) {
+        let i = self.settings.satellite;
+        egui::Grid::new("sat_name")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                ui.label("Name");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.satellites[i].name)
+                        .desired_width(260.0),
+                );
+                ui.end_row();
+                ui.label("Position");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.satellites[i].position)
+                        .hint_text("for example 160.0E")
+                        .desired_width(120.0),
+                );
+                ui.end_row();
+            });
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label("LNB");
             let single = self.lnb.is_single();
@@ -915,10 +1083,17 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// The last state goes to the settings file at close.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let ctx = self.ctx.clone();
+        self.autosave(&ctx, true);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         self.drain_events();
+        self.autosave(ctx, false);
         // Read I/Q symbols only while the I/Q tab shows a locked carrier.
         let iq_on = self.tab == Tab::Iq && self.signal.is_some_and(|s| s.locked);
         self.worker.set_iq(iq_on, self.iq.point);

@@ -4,7 +4,9 @@
 use crate::dvbs2;
 
 /// LNB polarisation. Linear V/H select 13 V / 18 V; circular L/R do the same.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Pol {
     V,
     H,
@@ -42,7 +44,7 @@ impl Pol {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Standard {
     DvbS,
     DvbS2,
@@ -60,7 +62,7 @@ impl Standard {
 }
 
 /// Constellations that the STV0910 demodulates (DVB-S2 Table 12 MODCODs plus DVB-S QPSK).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Modulation {
     Qpsk,
     Psk8,
@@ -89,7 +91,7 @@ impl Modulation {
 }
 
 /// Code rates. DVB-S uses 1/2..7/8, DVB-S2 uses 1/4..9/10 (EN 302 307-1 Table 5a).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Fec {
     R1_4,
     R1_3,
@@ -147,7 +149,7 @@ impl Fec {
 }
 
 /// DVB-S2 roll-off factor (EN 302 307-1 clause 5.6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum RollOff {
     R20,
     R25,
@@ -174,7 +176,7 @@ impl RollOff {
 
 /// Constant or adaptive/variable coding. A carrier is ACM/VCM when the
 /// MODCOD changes from frame to frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Coding {
     Ccm,
     Acm,
@@ -193,7 +195,7 @@ impl Coding {
 ///
 /// `None` in a field means the demodulator did not report it (for example
 /// the roll-off of an ACM carrier, which EBSpro shows as "Auto").
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Carrier {
     /// RF frequency in kHz (not IF).
     pub freq_khz: u32,

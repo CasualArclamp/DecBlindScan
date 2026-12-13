@@ -21,7 +21,7 @@ impl ScanRange {
 }
 
 /// How a blind scan finds the carriers (EBSpro's two methods).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum BlindMode {
     /// Blindscan 1: the program picks the frequencies (RF scan peaks) and the
     /// demodulator tries a blind lock at each one.

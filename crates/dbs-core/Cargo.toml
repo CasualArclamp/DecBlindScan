@@ -9,3 +9,5 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Saved satellites and scan results (the app's settings file).
+serde = { version = "1", features = ["derive"] }

@@ -24,6 +24,9 @@ decsat-ip = { git = "https://github.com/CasualArclamp/DecSAT", tag = "v1.9.0" }
 # glow (OpenGL) instead of wgpu, as in DecSAT: enough for tables and 2-D plots.
 eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 egui_extras = "0.36"
+# The settings file (%APPDATA%\\DecBlindScan\\settings.json).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # PNG output for --screenshot (documentation and checks).
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 

@@ -13,6 +13,7 @@ mod iqview;
 mod modcods;
 mod playerview;
 mod rfscan;
+mod settings;
 mod shot;
 mod theme;
 mod tsfeed;
@@ -75,10 +76,23 @@ fn main() -> eframe::Result {
     if screenshot.is_some() && after.is_none() {
         after = Some(5.0);
     }
+    let (settings, settings_error) = settings::Settings::load();
+    // Unattended runs (--screenshot) leave the user's settings file alone,
+    // unless DBS_SETTINGS names a scratch file.
+    let no_save = screenshot.is_some() && std::env::var_os("DBS_SETTINGS").is_none();
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("DecBlindScan")
+        .with_inner_size([1400.0, 820.0]);
+    // The saved window: outer position and inner size (a sane size only).
+    if let Some([x, y, w, h]) = settings.window
+        && screenshot.is_none()
+        && w >= 400.0
+        && h >= 300.0
+    {
+        viewport = viewport.with_position([x, y]).with_inner_size([w, h]);
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("DecBlindScan")
-            .with_inner_size([1400.0, 820.0]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
@@ -97,6 +111,9 @@ fn main() -> eframe::Result {
                     iq,
                     player,
                     ip: ip_tab,
+                    settings,
+                    settings_error,
+                    no_save,
                     diseqc,
                     satellite_tab,
                     tune_index,

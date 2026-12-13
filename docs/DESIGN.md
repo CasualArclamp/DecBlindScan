@@ -241,3 +241,13 @@ Result (corrected): the bytes are not clean, but the IP still decodes. The rate 
 - On 12281 V the MATYPE-2 byte is a frame counter: in a raw capture it goes up by one in 1054 of 1325 frames and takes all 256 values. EBSpro showed "MIS (6)", most likely the values of a short read. When more than 32 values come, the column says so and hides the filter.
 - Not checked: the ISI filter on a real MIS carrier (none here).
 
+## Satellites and saved settings (layout A, 2026-12-13)
+
+- File: `%APPDATA%\DecBlindScan\settings.json` (Linux: `$XDG_CONFIG_HOME` or `~/.config`). `DBS_SETTINGS` names another file. Runs with `--screenshot` do not write the file unless `DBS_SETTINGS` is set.
+- Each satellite keeps: name, position, LNB (with the DiSEqC port), scan ranges, the carriers of the last blind scan and the time of that scan.
+- The app keeps: the satellite list, the current satellite, the last device, the blind scan mode, and the window (outer position, inner size).
+- Top bar: a satellite combo (with the count of saved carriers), **+** (a new entry with a copy of the LNB and ranges), **Rename** (opens the Satellite tab: name and position fields) and **Delete** (not for the last entry).
+- When you pick a satellite, the Discover tab shows its saved carriers and the output line says when the scan was. A blind scan replaces them.
+- Saved once a second when something changed (through a temporary file), and at close. A file that does not parse is left alone and the defaults are used; the log says so.
+- Checked on the simulator with a scratch file: a scan saves 8 carriers; a new start shows them; a start on the second entry loads its name, position and DiSEqC port 2. Not checked by a click: the combo switch, **+**, **Delete**, and the window restore.
+
