@@ -49,6 +49,30 @@ pub struct SignalInfo {
     pub ts_bitrate: f64,
 }
 
+/// One point of an RF scan.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RfPoint {
+    pub rf_khz: u32,
+    /// Relative level. Higher is more power; the scale depends on the receiver.
+    pub level: f32,
+}
+
+/// The RF steps of one scan range: RF frequency, IF frequency, 22 kHz.
+/// A range that crosses the band switch splits at the switch.
+pub fn rf_steps(lnb: &Lnb, range: &ScanRange, step_khz: u32) -> Vec<(u32, u32, bool)> {
+    let step = step_khz.max(100);
+    let mut out = Vec::new();
+    let mut rf = range.start_khz;
+    while rf <= range.stop_khz {
+        if lnb.reachable(rf) {
+            let t = lnb.tune(rf);
+            out.push((rf, t.if_khz, t.tone_22k));
+        }
+        rf += step;
+    }
+    out
+}
+
 /// A satellite receiver.
 pub trait Frontend: Send {
     /// The name that the device list shows.
@@ -68,4 +92,16 @@ pub trait Frontend: Send {
 
     /// The current status of the tuned carrier.
     fn signal(&mut self) -> Result<SignalInfo, String>;
+
+    /// Sweep one range in RF steps and report a level for each step.
+    /// Stop early when `point` returns `false`.
+    fn rf_scan(
+        &mut self,
+        _lnb: &Lnb,
+        _range: &ScanRange,
+        _step_khz: u32,
+        _point: &mut dyn FnMut(RfPoint) -> bool,
+    ) -> Result<(), String> {
+        Err("this receiver has no RF scan".into())
+    }
 }

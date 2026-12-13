@@ -14,5 +14,5 @@ pub mod lnb;
 pub mod sim;
 
 pub use carrier::{Carrier, Coding, Fec, Modulation, Pol, RollOff, Standard};
-pub use frontend::{Frontend, ScanEvent, ScanRange, SignalInfo};
+pub use frontend::{Frontend, RfPoint, ScanEvent, ScanRange, SignalInfo};
 pub use lnb::Lnb;

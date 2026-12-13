@@ -8,11 +8,22 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use dbs_core::{Carrier, Frontend, Lnb, ScanEvent, ScanRange, SignalInfo};
+use dbs_core::{Carrier, Frontend, Lnb, RfPoint, ScanEvent, ScanRange, SignalInfo};
 
 pub enum Job {
-    Scan { lnb: Lnb, ranges: Vec<ScanRange> },
-    Tune { lnb: Lnb, carrier: Carrier },
+    Scan {
+        lnb: Lnb,
+        ranges: Vec<ScanRange>,
+    },
+    Tune {
+        lnb: Lnb,
+        carrier: Carrier,
+    },
+    RfScan {
+        lnb: Lnb,
+        ranges: Vec<ScanRange>,
+        step_khz: u32,
+    },
 }
 
 pub enum Event {
@@ -24,6 +35,15 @@ pub enum Event {
     Found(Carrier),
     Log(String),
     ScanDone {
+        stopped: bool,
+        elapsed: Duration,
+    },
+    /// One RF scan point of range `range`.
+    RfPoint {
+        range: usize,
+        point: RfPoint,
+    },
+    RfDone {
         stopped: bool,
         elapsed: Duration,
     },
@@ -105,6 +125,40 @@ impl Worker {
                                 }
                             }
                             send(Event::ScanDone {
+                                stopped,
+                                elapsed: t0.elapsed(),
+                            });
+                        }
+                        Job::RfScan {
+                            lnb,
+                            ranges,
+                            step_khz,
+                        } => {
+                            tuned = false;
+                            let t0 = Instant::now();
+                            let mut stopped = false;
+                            for (i, range) in ranges.iter().enumerate() {
+                                send(Event::Log(format!(
+                                    "RF scan {}-{} MHz {}, {} kHz steps",
+                                    range.start_khz / 1000,
+                                    range.stop_khz / 1000,
+                                    range.pol.label(),
+                                    step_khz
+                                )));
+                                let r = fe.rf_scan(&lnb, range, step_khz, &mut |p| {
+                                    !stop2.load(Ordering::Relaxed)
+                                        && send(Event::RfPoint { range: i, point: p })
+                                });
+                                if let Err(e) = r {
+                                    send(Event::Error(e));
+                                    break;
+                                }
+                                if stop2.load(Ordering::Relaxed) {
+                                    stopped = true;
+                                    break;
+                                }
+                            }
+                            send(Event::RfDone {
                                 stopped,
                                 elapsed: t0.elapsed(),
                             });

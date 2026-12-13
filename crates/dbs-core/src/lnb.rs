@@ -36,6 +36,31 @@ impl Default for Lnb {
 }
 
 impl Lnb {
+    /// A single-LO LNB (no band switch).
+    pub fn single(lof_khz: u32) -> Self {
+        Self {
+            lof_low_khz: lof_khz,
+            lof_high_khz: lof_khz,
+            switch_khz: 0,
+        }
+    }
+
+    pub fn is_single(&self) -> bool {
+        self.switch_khz == 0
+    }
+
+    /// The RF range that lands inside the tuner IF range, in kHz.
+    pub fn rf_span_khz(&self) -> (u32, u32) {
+        if self.is_single() {
+            (self.lof_low_khz + IF_MIN_KHZ, self.lof_low_khz + IF_MAX_KHZ)
+        } else {
+            (
+                self.lof_low_khz + IF_MIN_KHZ,
+                self.lof_high_khz + IF_MAX_KHZ,
+            )
+        }
+    }
+
     pub fn tune(&self, rf_khz: u32) -> IfTune {
         let tone_22k = self.switch_khz != 0 && rf_khz >= self.switch_khz;
         let lo = if tone_22k {
@@ -59,6 +84,15 @@ impl Lnb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_lo_10600() {
+        let lnb = Lnb::single(10_600_000);
+        let t = lnb.tune(12_527_619);
+        assert_eq!((t.if_khz, t.tone_22k), (1_927_619, false));
+        assert_eq!(lnb.rf_span_khz(), (11_550_000, 12_750_000));
+        assert!(!lnb.reachable(11_500_000));
+    }
 
     #[test]
     fn universal_ku_bands() {

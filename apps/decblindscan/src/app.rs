@@ -9,6 +9,7 @@ use dbs_core::{Frontend, Lnb, Pol, ScanRange, SignalInfo};
 use eframe::egui::{self, Color32, RichText};
 
 use crate::discover::{self, Discover};
+use crate::rfscan::{self, RfScan};
 use crate::shot::Shot;
 use crate::theme;
 use crate::worker::{Event, Job, Worker};
@@ -29,14 +30,66 @@ struct RangeRow {
     pol: Pol,
 }
 
+/// What to do at start (command-line flags).
+pub struct Start {
+    /// "sim" or "tbs". Default: the TBS 5927 when one is plugged in.
+    pub device: Option<String>,
+    pub scan: bool,
+    pub tune: bool,
+    pub rfscan: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Device {
+    Sim,
+    Tbs5927,
+}
+
+impl Device {
+    fn label(self) -> &'static str {
+        match self {
+            Device::Sim => "Simulated receiver (no hardware)",
+            Device::Tbs5927 => "TBS 5927 USB DVB-S2 Tuner",
+        }
+    }
+}
+
+fn tbs_present() -> bool {
+    #[cfg(windows)]
+    {
+        dbs_tbs::tbs5927::present()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn open_frontend(d: Device) -> Result<Box<dyn Frontend>, String> {
+    match d {
+        Device::Sim => Ok(Box::new(dbs_core::sim::SimFrontend::default())),
+        #[cfg(windows)]
+        Device::Tbs5927 => dbs_tbs::tbs5927::Tbs5927::open()
+            .map(|t| Box::new(t) as Box<dyn Frontend>)
+            .map_err(|e| format!("TBS 5927: {e}")),
+        #[cfg(not(windows))]
+        Device::Tbs5927 => Err("The TBS 5927 needs Windows.".into()),
+    }
+}
+
 pub struct App {
     worker: Worker,
+    ctx: egui::Context,
+    dev: Device,
+    tbs_present: bool,
     device: String,
     satellite: String,
     lnb: Lnb,
     ranges: Vec<RangeRow>,
     tab: Tab,
     discover: Discover,
+    rf: RfScan,
+    rf_scanning: Option<ScanState>,
     log: Vec<String>,
     /// The last line of the output panel.
     output: String,
@@ -119,51 +172,121 @@ fn margin_word(m: f32) -> (&'static str, Color32) {
 }
 
 impl App {
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        shot: Shot,
-        start_scan: bool,
-        tune_after_scan: bool,
-    ) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, shot: Shot, start: Start) -> Self {
         theme::apply(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
-        let fe = Box::new(dbs_core::sim::SimFrontend::default());
+        let tbs_present = tbs_present();
+        let mut dev = match start.device.as_deref() {
+            Some("sim") => Device::Sim,
+            Some("tbs") => Device::Tbs5927,
+            _ if tbs_present => Device::Tbs5927,
+            _ => Device::Sim,
+        };
+        let mut first_log = Vec::new();
+        let fe = open_frontend(dev).unwrap_or_else(|e| {
+            first_log.push(format!("Error: {e}. The simulated receiver is used."));
+            dev = Device::Sim;
+            Box::new(dbs_core::sim::SimFrontend::default())
+        });
         let device = fe.name();
-        let worker = Worker::start(fe, move || ctx.request_repaint());
+        let c2 = ctx.clone();
+        let worker = Worker::start(fe, move || c2.request_repaint());
+        // A universal LNB, high band (LO 10600 MHz, 22 kHz on): the owner's dish.
+        let lnb = Lnb::default();
+        let (lo, hi) = (lnb.switch_khz, lnb.rf_span_khz().1);
         let mut app = Self {
             worker,
+            ctx,
+            dev,
+            tbs_present,
             device,
-            satellite: "Simulated sky".into(),
-            lnb: Lnb::default(),
+            satellite: if dev == Device::Sim {
+                "Simulated sky".into()
+            } else {
+                String::new()
+            },
+            lnb,
             ranges: vec![
                 RangeRow {
                     enabled: true,
-                    start_mhz: 11_700.0,
-                    stop_mhz: 12_750.0,
+                    start_mhz: f64::from(lo) / 1000.0,
+                    stop_mhz: f64::from(hi) / 1000.0,
                     pol: Pol::V,
                 },
                 RangeRow {
                     enabled: false,
-                    start_mhz: 10_700.0,
-                    stop_mhz: 11_700.0,
+                    start_mhz: f64::from(lo) / 1000.0,
+                    stop_mhz: f64::from(hi) / 1000.0,
                     pol: Pol::H,
                 },
             ],
-            tab: Tab::Discover,
+            tab: if start.rfscan {
+                Tab::RfScan
+            } else {
+                Tab::Discover
+            },
             discover: Discover::default(),
-            log: Vec::new(),
+            rf: RfScan::default(),
+            rf_scanning: None,
+            log: first_log,
             output: String::new(),
             scanning: None,
             last_elapsed: Duration::ZERO,
             signal: None,
             tuned_name: None,
-            tune_after_scan,
+            tune_after_scan: start.tune,
             shot,
         };
-        if start_scan {
+        if start.scan {
             app.start_scan();
         }
+        if start.rfscan {
+            app.start_rf_scan();
+        }
         app
+    }
+
+    fn select_device(&mut self, d: Device) {
+        if d == self.dev || self.worker.busy() {
+            return;
+        }
+        match open_frontend(d) {
+            Ok(fe) => {
+                self.device = fe.name();
+                let c2 = self.ctx.clone();
+                self.worker = Worker::start(fe, move || c2.request_repaint());
+                self.dev = d;
+                self.signal = None;
+                self.tuned_name = None;
+                self.log(format!("Device: {}", self.device));
+            }
+            Err(e) => {
+                self.output = format!("Error: {e}");
+                self.log(format!("Error: {e}"));
+            }
+        }
+    }
+
+    fn start_rf_scan(&mut self) {
+        let ranges = self.enabled_ranges();
+        if ranges.is_empty() {
+            self.output = "No scan range is enabled. Add one in the Satellite tab.".into();
+            return;
+        }
+        self.rf.clear();
+        self.signal = None;
+        self.tuned_name = None;
+        self.rf_scanning = Some(ScanState {
+            started: Instant::now(),
+            ranges: ranges.clone(),
+            range: 0,
+            at_khz: ranges[0].start_khz,
+        });
+        self.worker.send(Job::RfScan {
+            lnb: self.lnb,
+            ranges,
+            step_khz: self.rf.step_khz,
+        });
     }
 
     fn log(&mut self, line: String) {
@@ -245,6 +368,26 @@ impl App {
                         self.tune(2.min(self.discover.carriers.len() - 1));
                     }
                 }
+                Event::RfPoint { range, point } => {
+                    if let Some(st) = &mut self.rf_scanning {
+                        st.range = range;
+                        st.at_khz = point.rf_khz;
+                        let pol = st.ranges[range.min(st.ranges.len() - 1)].pol;
+                        self.rf.push(range, pol, point);
+                    }
+                }
+                Event::RfDone { stopped, elapsed } => {
+                    self.rf_scanning = None;
+                    let n: usize = self.rf.traces.iter().map(|t| t.points.len()).sum();
+                    self.output = format!(
+                        "{} | RF scan | {n} points @ {}{}",
+                        self.device,
+                        hms(elapsed),
+                        if stopped { " | stopped" } else { "" }
+                    );
+                    let line = self.output.clone();
+                    self.log(line);
+                }
                 Event::Signal(s) => self.signal = Some(s),
                 Event::Error(e) => {
                     self.output = format!("Error: {e}");
@@ -272,16 +415,26 @@ impl App {
         });
         ui.horizontal(|ui| {
             ui.label("Device");
-            egui::ComboBox::from_id_salt("device")
-                .width(260.0)
-                .selected_text(&self.device)
-                .show_ui(ui, |ui| {
-                    let _ = ui.selectable_label(true, &self.device);
-                    ui.add_enabled(
-                        false,
-                        egui::Button::new("TBS 5927 USB DVB-S2 Tuner (back end not written yet)"),
-                    );
-                });
+            let mut pick = self.dev;
+            let busy = self.worker.busy();
+            ui.add_enabled_ui(!busy, |ui| {
+                egui::ComboBox::from_id_salt("device")
+                    .width(260.0)
+                    .selected_text(&self.device)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut pick, Device::Sim, Device::Sim.label());
+                        ui.add_enabled_ui(self.tbs_present, |ui| {
+                            ui.selectable_value(
+                                &mut pick,
+                                Device::Tbs5927,
+                                Device::Tbs5927.label(),
+                            );
+                        });
+                    });
+            });
+            if pick != self.dev {
+                self.select_device(pick);
+            }
             ui.separator();
             ui.label("Satellite");
             ui.add(egui::TextEdit::singleline(&mut self.satellite).desired_width(f32::INFINITY));
@@ -362,6 +515,47 @@ impl App {
     }
 
     fn satellite_tab(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("LNB");
+            let single = self.lnb.is_single();
+            if ui.selectable_label(single, "Single LO").clicked() && !single {
+                self.lnb = Lnb::single(self.lnb.lof_high_khz);
+            }
+            if ui
+                .selectable_label(!single, "Universal (22 kHz switch)")
+                .clicked()
+                && single
+            {
+                self.lnb = Lnb::default();
+            }
+        });
+        if self.lnb.is_single() {
+            ui.horizontal(|ui| {
+                ui.label("LOF");
+                let mut v = f64::from(self.lnb.lof_low_khz) / 1000.0;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut v)
+                            .range(0.0..=30_000.0)
+                            .suffix(" MHz"),
+                    )
+                    .changed()
+                {
+                    self.lnb = Lnb::single((v * 1000.0).round() as u32);
+                }
+                let (lo, hi) = self.lnb.rf_span_khz();
+                ui.label(
+                    RichText::new(format!("RF {}-{} MHz", lo / 1000, hi / 1000))
+                        .color(theme::MUTED),
+                );
+            });
+        } else {
+            self.universal_grid(ui);
+        }
+        self.range_list(ui);
+    }
+
+    fn universal_grid(&mut self, ui: &mut egui::Ui) {
         egui::Grid::new("lnb")
             .num_columns(2)
             .spacing([12.0, 6.0])
@@ -385,6 +579,9 @@ impl App {
                 mhz(ui, "LOF high", &mut self.lnb.lof_high_khz);
                 mhz(ui, "Band switch (22 kHz)", &mut self.lnb.switch_khz);
             });
+    }
+
+    fn range_list(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         ui.label(RichText::new("Scan ranges").strong());
         let mut remove = None;
@@ -422,13 +619,110 @@ impl App {
             self.ranges.remove(i);
         }
         if ui.button("Add range").clicked() {
+            let (lo, hi) = self.lnb.rf_span_khz();
             self.ranges.push(RangeRow {
                 enabled: true,
-                start_mhz: 10_700.0,
-                stop_mhz: 12_750.0,
+                start_mhz: f64::from(lo) / 1000.0,
+                stop_mhz: f64::from(hi) / 1000.0,
                 pol: Pol::H,
             });
         }
+    }
+
+    fn rf_tab(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let enabled = self.ranges.iter().filter(|r| r.enabled).count();
+            ui.label(RichText::new("RF-Scanner").color(theme::ACCENT));
+            if ui
+                .link(format!("Scan Ranges ({enabled} of {})", self.ranges.len()))
+                .clicked()
+            {
+                self.tab = Tab::Satellite;
+            }
+            ui.separator();
+            ui.label("Step");
+            let running = self.rf_scanning.is_some();
+            ui.add_enabled_ui(!running, |ui| {
+                egui::ComboBox::from_id_salt("rfstep")
+                    .width(80.0)
+                    .selected_text(format!("{} MHz", self.rf.step_khz / 1000))
+                    .show_ui(ui, |ui| {
+                        for s in rfscan::STEPS_KHZ {
+                            ui.selectable_value(
+                                &mut self.rf.step_khz,
+                                s,
+                                format!("{} MHz", s / 1000),
+                            );
+                        }
+                    });
+            });
+            ui.checkbox(&mut self.rf.show_carriers, "Show Discover carriers");
+            for t in &self.rf.traces {
+                ui.label(
+                    RichText::new(format!("■ {}", t.pol.label())).color(rfscan::pol_colour(t.pol)),
+                );
+            }
+        });
+        ui.horizontal(|ui| {
+            let running = self.rf_scanning.is_some();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        !running && !self.worker.busy(),
+                        egui::Button::new("▶ Start"),
+                    )
+                    .clicked()
+                {
+                    self.start_rf_scan();
+                }
+                if ui
+                    .add_enabled(running, egui::Button::new("■ Stop"))
+                    .clicked()
+                {
+                    self.worker.stop();
+                }
+                if let Some(s) = &self.rf_scanning {
+                    ui.label(RichText::new(hms(s.started.elapsed())).strong());
+                    ui.label("Time elapsed:");
+                }
+                let (fraction, text) = match &self.rf_scanning {
+                    Some(s) => (
+                        s.fraction(),
+                        format!(
+                            "{:.0} MHz {}",
+                            f64::from(s.at_khz) / 1000.0,
+                            s.ranges[s.range.min(s.ranges.len() - 1)].pol.label()
+                        ),
+                    ),
+                    None => (0.0, String::new()),
+                };
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .text(text)
+                        .fill(theme::ACCENT.gamma_multiply(0.45))
+                        .corner_radius(1.0),
+                );
+            });
+        });
+        ui.separator();
+        // The x axis: the enabled ranges, inside what the LNB can reach.
+        let (lnb_lo, lnb_hi) = self.lnb.rf_span_khz();
+        let ranges = self.enabled_ranges();
+        let span = (
+            ranges
+                .iter()
+                .map(|r| r.start_khz)
+                .min()
+                .unwrap_or(lnb_lo)
+                .max(lnb_lo),
+            ranges
+                .iter()
+                .map(|r| r.stop_khz)
+                .max()
+                .unwrap_or(lnb_hi)
+                .min(lnb_hi),
+        );
+        self.rf.plot(ui, span, &self.discover.carriers);
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -478,7 +772,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         self.drain_events();
-        if self.scanning.is_some() {
+        if self.scanning.is_some() || self.rf_scanning.is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
         egui::Panel::top("top").show(ui, |ui| {
@@ -500,9 +794,7 @@ impl eframe::App for App {
                 }
             }
             Tab::Satellite => self.satellite_tab(ui),
-            Tab::RfScan => {
-                ui.label("RF scan (the STV0910 AGC sweep) comes in the next milestone.");
-            }
+            Tab::RfScan => self.rf_tab(ui),
             Tab::Log => {
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)

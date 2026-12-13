@@ -7,3 +7,5 @@ pub mod ks;
 #[cfg(windows)]
 pub mod qbox;
 pub mod stv6120;
+#[cfg(windows)]
+pub mod tbs5927;

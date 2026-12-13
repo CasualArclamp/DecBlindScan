@@ -9,6 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+dbs-core = { path = "../dbs-core" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

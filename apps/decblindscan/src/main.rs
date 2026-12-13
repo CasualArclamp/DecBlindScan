@@ -7,24 +7,29 @@
 
 mod app;
 mod discover;
+mod rfscan;
 mod shot;
 mod theme;
 mod worker;
 
 use std::path::PathBuf;
 
-const USAGE: &str = "decblindscan [--start] [--tune] [--screenshot OUT.png] [--after SECS]";
+const USAGE: &str = "decblindscan [--device sim|tbs] [--start] [--tune] [--rfscan] [--screenshot OUT.png] [--after SECS]";
 
 fn main() -> eframe::Result {
     let mut screenshot = None;
     let mut after = None;
     let mut start = false;
     let mut tune = false;
+    let mut rfscan = false;
+    let mut device = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--start" => start = true,
             "--tune" => tune = true,
+            "--rfscan" => rfscan = true,
+            "--device" => device = args.next(),
             "--screenshot" => screenshot = args.next().map(PathBuf::from),
             "--after" => after = args.next().and_then(|s| s.parse::<f64>().ok()),
             _ => {
@@ -49,8 +54,12 @@ fn main() -> eframe::Result {
             Ok(Box::new(app::App::new(
                 cc,
                 shot::Shot::new(screenshot, after),
-                start,
-                tune,
+                app::Start {
+                    device,
+                    scan: start,
+                    tune,
+                    rfscan,
+                },
             )))
         }),
     )

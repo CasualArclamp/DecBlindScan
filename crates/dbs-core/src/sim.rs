@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::carrier::{Carrier, Coding, Fec, Modulation, Pol, RollOff, Standard};
-use crate::frontend::{Frontend, ScanEvent, ScanRange, SignalInfo};
+use crate::frontend::{Frontend, RfPoint, ScanEvent, ScanRange, SignalInfo, rf_steps};
 use crate::lnb::Lnb;
 
 pub struct SimFrontend {
@@ -329,6 +329,33 @@ impl Frontend for SimFrontend {
             .as_ref()
             .map_or_else(SignalInfo::default, Self::status_of))
     }
+
+    fn rf_scan(
+        &mut self,
+        lnb: &Lnb,
+        range: &ScanRange,
+        step_khz: u32,
+        point: &mut dyn FnMut(RfPoint) -> bool,
+    ) -> Result<(), String> {
+        for (i, (rf, _, _)) in rf_steps(lnb, range, step_khz).into_iter().enumerate() {
+            // Noise floor with a slope and a small ripple, plus each carrier as a
+            // flat top with steep edges (made up, for the GUI only).
+            let mut level =
+                20.0 - (rf as f32 - 11_700_000.0) / 200_000.0 + 0.4 * ((i as f32) * 0.07).sin();
+            for c in self.sky.iter().filter(|c| c.pol == range.pol) {
+                let half = c.width_hz() as f32 / 2000.0;
+                let d = (rf as f32 - c.freq_khz as f32).abs();
+                if d < half {
+                    level += (c.snr_db + 3.0) * (1.0 - (d / half).powi(6));
+                }
+            }
+            if !point(RfPoint { rf_khz: rf, level }) {
+                return Ok(());
+            }
+            thread::sleep(self.step_delay / 2);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -353,6 +380,24 @@ mod tests {
         .unwrap();
         assert_eq!(found.len(), 8);
         assert!(found.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn rf_scan_shows_a_carrier_above_the_floor() {
+        let mut fe = SimFrontend::new(Duration::ZERO);
+        let range = ScanRange {
+            start_khz: 12_400_000,
+            stop_khz: 12_700_000,
+            pol: Pol::V,
+        };
+        let mut pts = Vec::new();
+        fe.rf_scan(&Lnb::default(), &range, 1_000, &mut |p| {
+            pts.push(p);
+            true
+        })
+        .unwrap();
+        let at = |khz: u32| pts.iter().find(|p| p.rf_khz == khz).unwrap().level;
+        assert!(at(12_510_000) > at(12_600_000) + 8.0);
     }
 
     #[test]
