@@ -134,6 +134,21 @@ pub fn present() -> bool {
 
 pub struct Tbs5927 {
     q: Qbox,
+    /// The carrier that `tune` locked, for `signal`.
+    tuned: Option<Carrier>,
+    /// The LNB supply and tone that are on now (polarisation, 22 kHz).
+    lnb_state: Option<(Pol, bool)>,
+}
+
+impl Drop for Tbs5927 {
+    /// Leave the box as EBSpro does at close: demod stopped, LNB off.
+    fn drop(&mut self) {
+        if self.lnb_state.is_some() || self.tuned.is_some() {
+            let _ = self.w(DMDISTATE, 0x5C);
+            let _ = self.q.set_22k(false);
+            let _ = self.q.set_lnb_power(None);
+        }
+    }
 }
 
 fn err(e: io::Error) -> String {
@@ -144,6 +159,8 @@ impl Tbs5927 {
     pub fn open() -> io::Result<Self> {
         Ok(Self {
             q: Qbox::open(PID)?,
+            tuned: None,
+            lnb_state: None,
         })
     }
 
@@ -180,6 +197,7 @@ impl Tbs5927 {
     fn search(
         &self,
         sr_guess: f64,
+        sr_min: f64,
         sr_max: f64,
         cfr_low_khz: i32,
         cfr_up_khz: i32,
@@ -204,7 +222,7 @@ impl Tbs5927 {
         self.q
             .write_regs(D, SFRINIT, &sfr(sr_guess).to_be_bytes())?;
         self.q.write_regs(D, SFRUP, &sfr(sr_max).to_be_bytes())?;
-        self.q.write_regs(D, SFRLOW, &sfr(1e6).to_be_bytes())?;
+        self.q.write_regs(D, SFRLOW, &sfr(sr_min).to_be_bytes())?;
         self.w(DMDISTATE, 0x00)?;
         let t0 = Instant::now();
         while t0.elapsed() < SEARCH_TIMEOUT {
@@ -369,7 +387,13 @@ impl Tbs5927 {
                     break centre as i32 + low;
                 }
                 let Some(lock) = self
-                    .search(20e6, 2.0 * f64::from(WINDOW_KHZ) * 1000.0, low, WINDOW_KHZ)
+                    .search(
+                        20e6,
+                        1e6,
+                        2.0 * f64::from(WINDOW_KHZ) * 1000.0,
+                        low,
+                        WINDOW_KHZ,
+                    )
                     .map_err(err)?
                 else {
                     break centre as i32 + WINDOW_KHZ;
@@ -458,6 +482,7 @@ impl Tbs5927 {
             let Some(lock) = self
                 .search(
                     sr_guess,
+                    1e6,
                     f64::from(cand.width_khz) * 1100.0 + 2e6,
                     -span,
                     span,
@@ -502,6 +527,18 @@ impl Tbs5927 {
         Ok(())
     }
 
+    /// LNB supply and tone. A change needs 300 ms to settle.
+    fn set_lnb(&mut self, pol: Pol, tone: bool) -> io::Result<()> {
+        if self.lnb_state == Some((pol, tone)) {
+            return Ok(());
+        }
+        self.lnb_for(pol)?;
+        self.q.set_22k(tone)?;
+        self.lnb_state = Some((pol, tone));
+        thread::sleep(Duration::from_millis(300));
+        Ok(())
+    }
+
     fn lnb_for(&self, pol: Pol) -> io::Result<()> {
         // V and R take 13 V, H and L take 18 V.
         let volts = if matches!(pol, Pol::V | Pol::R) {
@@ -540,7 +577,8 @@ impl Tbs5927 {
         Ok((tuner, agc1cn))
     }
 
-    fn sweep_end(&self, tuner: [u8; 7], agc1cn: u8) {
+    fn sweep_end(&mut self, tuner: [u8; 7], agc1cn: u8) {
+        self.lnb_state = None;
         let mut back = tuner;
         back[6] &= !0x06;
         let _ = self.q.write_regs8(T, TUNER1, &back);
@@ -596,9 +634,8 @@ impl Frontend for Tbs5927 {
                 lnb.switch_khz / 1000
             ));
         };
-        self.lnb_for(range.pol).map_err(err)?;
-        self.q.set_22k(tone).map_err(err)?;
-        thread::sleep(Duration::from_millis(300));
+        self.tuned = None;
+        self.set_lnb(range.pol, tone).map_err(err)?;
         let (saved, agc1cn) = match self.sweep_begin() {
             Ok(v) => v,
             Err(e) => {
@@ -620,12 +657,104 @@ impl Frontend for Tbs5927 {
         r
     }
 
-    fn tune(&mut self, _lnb: &Lnb, _carrier: &Carrier) -> Result<SignalInfo, String> {
-        Err("Tuning on the TBS 5927 is not written yet.".into())
+    fn tune(&mut self, lnb: &Lnb, carrier: &Carrier) -> Result<SignalInfo, String> {
+        self.tuned = None;
+        let t = lnb.tune(carrier.freq_khz);
+        if !lnb.reachable(carrier.freq_khz) {
+            return Err(format!(
+                "{:.3} MHz is outside the tuner IF range with this LNB.",
+                carrier.freq_mhz()
+            ));
+        }
+        self.set_lnb(carrier.pol, t.tone_22k).map_err(err)?;
+        let (saved, _) = self.sweep_begin()?;
+        let mut regs = saved;
+        let sr = f64::from(carrier.symbol_rate);
+        let cutoff = ((carrier.width_hz() / 2e6).ceil() as u32 + 3).clamp(5, WIDE_CUTOFF_MHZ);
+        self.tune_if(&mut regs, t.if_khz, cutoff).map_err(err)?;
+        let span = ((sr / 1000.0 * 0.4) as i32).clamp(1_000, 5_000);
+        let lock = self
+            .search(sr, sr * 0.95, sr * 1.05, -span, span)
+            .map_err(err)?
+            .filter(|l| l.valid);
+        if lock.is_none() {
+            return Err(format!("No lock on {}", carrier.short_name()));
+        }
+        self.tuned = Some(carrier.clone());
+        self.signal()
     }
 
     fn signal(&mut self) -> Result<SignalInfo, String> {
-        Ok(SignalInfo::default())
+        let Some(c) = self.tuned.clone() else {
+            return Ok(SignalInfo::default());
+        };
+        let dstatus = self.r(DSTATUS).map_err(err)?;
+        let dvbs = self.r(DMDSTATE).map_err(err)? & 0x20 != 0;
+        let stream = if dvbs {
+            self.r(VSTATUSVIT).map_err(err)? & 0x08 != 0
+        } else {
+            self.r(PDELSTATUS1).map_err(err)? & 0x02 != 0
+        };
+        let locked = dstatus & 0x08 != 0 && stream;
+        let mut noise = 0.0;
+        for _ in 0..4 {
+            let mut b = [0u8; 6];
+            self.q.read_regs(D, NNOSDATAT, &mut b).map_err(err)?;
+            let (hi, lo) = if dvbs { (b[0], b[1]) } else { (b[4], b[5]) };
+            noise += f64::from(u16::from_be_bytes([hi, lo]));
+        }
+        let snr = snr_db(noise / 4.0);
+        let dbm = rf_dbm(u16::from_be_bytes(self.r16(0xF20E).map_err(err)?));
+        // The MODCOD of the current frame (ACM changes it), else the scan's.
+        let m = self.r(DMDMODCOD).map_err(err)?;
+        let (modulation, fec, pilots, short) = if dvbs {
+            (
+                Modulation::Qpsk,
+                dvbs_fec(self.r(VITCURPUN).map_err(err)?),
+                false,
+                false,
+            )
+        } else {
+            match dvbs2::modcod((m >> 2) & 0x1F) {
+                Some((md, f)) => (md, Some(f), m & 1 != 0, m & 2 != 0),
+                None => (
+                    c.modulation,
+                    c.fec,
+                    c.pilots.unwrap_or(true),
+                    c.short_frames,
+                ),
+            }
+        };
+        let threshold = fec.and_then(|f| dvbs2::esn0_threshold_db(dvbs, modulation, f));
+        let margin = if locked {
+            threshold.map_or(0.0, |t| snr - t)
+        } else {
+            -1.0
+        };
+        let sr = f64::from(c.symbol_rate);
+        let ts_bitrate = match fec {
+            Some(f) if dvbs => dvbs2::dvbs_bitrate(sr, f),
+            Some(f) => dvbs2::useful_bitrate(sr, modulation, f, pilots, short).unwrap_or(0.0),
+            None => 0.0,
+        };
+        Ok(SignalInfo {
+            present: dstatus & 0x80 != 0 || dbm > -65.0,
+            locked,
+            rf_level_dbm: dbm,
+            snr_db: snr,
+            margin_db: margin,
+            // -75 dBm = 0 %, -25 dBm = 100 %.
+            level_pct: ((dbm + 75.0) * 2.0).clamp(0.0, 100.0) as u8,
+            // A 10 dB margin = 100 %.
+            quality_pct: if locked {
+                (margin * 10.0).clamp(0.0, 100.0) as u8
+            } else {
+                0
+            },
+            pre_ber: 0.0,
+            ber: 0.0,
+            ts_bitrate: if locked { ts_bitrate } else { 0.0 },
+        })
     }
 
     fn rf_scan(
@@ -643,10 +772,9 @@ impl Frontend for Tbs5927 {
                 range.stop_khz / 1000
             ));
         }
-        self.lnb_for(range.pol).map_err(err)?;
+        self.tuned = None;
         let mut tone = steps[0].2;
-        self.q.set_22k(tone).map_err(err)?;
-        thread::sleep(Duration::from_millis(300));
+        self.set_lnb(range.pol, tone).map_err(err)?;
         let (saved, agc1cn) = match self.sweep_begin() {
             Ok(v) => v,
             Err(e) => {

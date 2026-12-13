@@ -100,3 +100,11 @@ Readout after the lock:
 | DVB-S FEC | `VITCURPUN` bits 4:0 | no DVB-S carrier to test |
 
 Open items: the MIS stream count (`MATSTR0` changes on every read), the ACM bit rate (the table uses one MODCOD), more calibration points for SNR and level, a DVB-S test, and a test after a power cycle (cold demod).
+
+## Tune and status (milestone 2b, 2026-12-13)
+
+- `tune()`: LNB supply and tone (300 ms settle only on a change), tuner cutoff from the carrier width, then the blind search with `SFRLOW`/`SFRUP` at ±5 % of the known SR and a carrier span of 0.4 × SR (1-5 MHz). A lock takes 0.75-0.8 s.
+- `signal()` (twice a second): the lock is `DSTATUS` bit 3 plus the stream lock. The margin is the SNR minus the QEF Es/N0 of the MODCOD of the current frame (EN 302 307-1 table 13; DVB-S from EN 300 421). L % = -75 to -25 dBm. Q % = 0 to 10 dB margin. BER is not read yet.
+- The useful bit rate counts the pilot blocks. EBSpro gives 16.715 Mbit/s for 12554.561 (8PSK 3/4, pilots on); that is the value for a frame without pilots. DecBlindScan gives 16.329 Mbit/s.
+- When the program closes (`Drop`), the demod stops and the LNB goes off, as in EBSpro.
+
