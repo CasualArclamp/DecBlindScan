@@ -22,6 +22,7 @@ use crate::ks::{self, KSPROPERTY_TYPE_GET, KSPROPERTY_TYPE_SET, KsFilter, KsProp
 /// KSPROPERTYSET_QBOXControl (AltBDA2 `qboxbda.h`).
 pub const QBOX_SET: GUID = GUID::from_u128(0xc6efe5eb_855a_4f1b_b7aa_87b5e1dc4113);
 pub const ID_I2C_ACCESS: u32 = 10;
+pub const ID_TBS_ACCESS: u32 = 18;
 
 /// QBOX_I2CACCESS_CMD (AltBDA2 `qboxbda.h`): 1 + 128 + 1 + 128 + 1 = 259 bytes.
 const CMD_LEN: usize = 259;
@@ -101,5 +102,52 @@ impl Qbox {
         // A write must be a Set with no read part. A Get with nlenth 0 fails
         // with error 31, and a Get with a read part does not write.
         self.i2c_flags(chip, &w, &mut [], KSPROPERTY_TYPE_SET)
+    }
+
+    /// Read from a chip with 8-bit register addresses (the STV6120).
+    pub fn read_regs8(&self, chip: u8, reg: u8, buf: &mut [u8]) -> io::Result<()> {
+        self.i2c(chip, &[reg], buf)
+    }
+
+    pub fn read_reg8(&self, chip: u8, reg: u8) -> io::Result<u8> {
+        let mut b = [0u8];
+        self.read_regs8(chip, reg, &mut b)?;
+        Ok(b[0])
+    }
+
+    /// Write to a chip with 8-bit register addresses (the STV6120).
+    pub fn write_regs8(&self, chip: u8, reg: u8, values: &[u8]) -> io::Result<()> {
+        let mut w = vec![reg];
+        w.extend_from_slice(values);
+        self.i2c_flags(chip, &w, &mut [], KSPROPERTY_TYPE_SET)
+    }
+
+    /// TBSACCESS (ID 18): LNB voltage or 22 kHz. `TBS_ACCESS_STRUCT` is 536 bytes
+    /// (AltBDA2 `qboxbda.h`; MediaPortal `TbsAccessParamsSize = 0x218`).
+    fn tbs_access(&self, mode: u32, tone: u32, power: u32) -> io::Result<()> {
+        let mut s = [0u8; 536];
+        s[0..4].copy_from_slice(&mode.to_le_bytes());
+        s[4..8].copy_from_slice(&tone.to_le_bytes());
+        s[12..16].copy_from_slice(&power.to_le_bytes());
+        let req = KsProperty {
+            set: QBOX_SET,
+            id: ID_TBS_ACCESS,
+            flags: KSPROPERTY_TYPE_SET,
+        };
+        self.filter.ioctl(ks::as_bytes(&req), &mut s).map(|_| ())
+    }
+
+    /// LNB supply: `None` = off, `Some(13)` or `Some(18)` volts.
+    pub fn set_lnb_power(&self, volts: Option<u8>) -> io::Result<()> {
+        let power = match volts {
+            None => 0,
+            Some(18) => 1,
+            Some(_) => 2,
+        };
+        self.tbs_access(0, 0, power)
+    }
+
+    pub fn set_22k(&self, on: bool) -> io::Result<()> {
+        self.tbs_access(2, u32::from(on), 0)
     }
 }

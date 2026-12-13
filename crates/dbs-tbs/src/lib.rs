@@ -6,3 +6,4 @@
 pub mod ks;
 #[cfg(windows)]
 pub mod qbox;
+pub mod stv6120;

@@ -76,6 +76,19 @@ fn main() {
                 "{mode}: {r:?}/{r2:?} IQCONST {old:#04x} -> wrote {new:#04x}, read {back:#04x}, restored {restored:#04x}"
             );
         }
+        "tuner" => {
+            // Open the STV0910 I2C repeater (P1_I2CRPT 0xF12A = 0xB8), read the
+            // 25 STV6120 registers at 0xC0, close the repeater (0x3A).
+            let rpt = q.read_reg(D, 0xF12A).unwrap();
+            eprintln!("I2CRPT was {rpt:#04x}; open");
+            q.write_regs(D, 0xF12A, &[(rpt & !0x86) | 0x80]).unwrap();
+            let mut r = [0u8; 25];
+            let res = q.read_regs8(0xC0, 0x00, &mut r);
+            eprintln!("close");
+            q.write_regs(D, 0xF12A, &[rpt]).unwrap();
+            println!("{res:?} STV6120 00..18: {r:02x?}");
+            println!("I2CRPT now {:#04x}", q.read_reg(D, 0xF12A).unwrap());
+        }
         "status" => {
             for (name, base) in [("path 0xF2xx", 0xF200u16), ("path 0xF4xx", 0xF400)] {
                 let r = |o: u16| q.read_reg(D, base + o).unwrap();
