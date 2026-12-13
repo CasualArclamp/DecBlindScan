@@ -26,6 +26,8 @@ pub enum Job {
         ranges: Vec<ScanRange>,
         step_khz: u32,
     },
+    /// Pass one stream (ISI) of the tuned carrier, or all.
+    Isi(Option<u8>),
 }
 
 pub enum Event {
@@ -120,6 +122,17 @@ impl Worker {
                         }
                         Err(_) => return,
                     };
+                    // A stream filter change keeps the tune and the stream.
+                    if let Job::Isi(isi) = job {
+                        match fe.set_isi(isi) {
+                            Ok(()) => send(Event::Log(match isi {
+                                Some(i) => format!("Stream filter: ISI {i}"),
+                                None => "Stream filter: all ISIs".into(),
+                            })),
+                            Err(e) => send(Event::Error(e)),
+                        };
+                        continue;
+                    }
                     busy2.store(true, Ordering::Relaxed);
                     // Every job moves the tuner: the stream of the old carrier ends.
                     drop(feed.take());
@@ -164,6 +177,7 @@ impl Worker {
                                 elapsed: t0.elapsed(),
                             });
                         }
+                        Job::Isi(_) => {}
                         Job::RfScan {
                             lnb,
                             ranges,

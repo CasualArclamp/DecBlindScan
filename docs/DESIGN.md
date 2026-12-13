@@ -233,3 +233,11 @@ Result (corrected): the bytes are not clean, but the IP still decodes. The rate 
 - Not possible on the 5927: the decode rate for each MODCOD (DecSAT's "good" column). The demod gives no count of bad frames for each MODCOD.
 - Check on the 5927 (12406.9 V, ACM): QPSK 1/4, 8PSK 3/5, 8PSK 2/3, 8PSK 3/4 and 16APSK 2/3, margins +17.6 to +6.3 dB.
 
+## Carrier facts (right column, 2026-12-13)
+
+- Above the MODCODs, the right column lists the facts of the tuned carrier, as EBSpro does: frequency, polarisation, symbol rate, standard, modulation, FEC, roll-off, pilot, spectrum, frame type, code mode, stream type, ISSYI, NPD, RF level, bit rate, carrier width, MIS.
+- Live from the demod: MODCOD and frame type (`DMDMODCOD`), MATYPE-1 and MATYPE-2 (`MATSTR1/0`, `0xF360-1`, 8 samples in each status read). The rest comes from the scan.
+- MIS: the combo lists the ISIs seen and sets the ISI filter (`PDELCTRL1` `0x20`, `ISIENTRY`, `ISIBITENA` `0xFF`; `Job::Isi`, no retune). A tune or a new stream clears the filter.
+- On 12281 V the MATYPE-2 byte is a frame counter: in a raw capture it goes up by one in 1054 of 1325 frames and takes all 256 values. EBSpro showed "MIS (6)", most likely the values of a short read. When more than 32 values come, the column says so and hides the filter.
+- Not checked: the ISI filter on a real MIS carrier (none here).
+

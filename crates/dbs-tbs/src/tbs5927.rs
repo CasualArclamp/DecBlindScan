@@ -902,6 +902,19 @@ impl Frontend for Tbs5927 {
         let modcod = (!dvbs && locked)
             .then_some((m >> 2) & 0x1F)
             .filter(|&x| x > 0);
+        // MATYPE-1 and the ISI (MATYPE-2) of the current BBHEADER: 8 samples
+        // of the ISI for the stream count.
+        let mut matype = None;
+        let mut isis = [0u64; 4];
+        if !dvbs && locked {
+            for _ in 0..8 {
+                let ma = self.r16(MATSTR).map_err(err)?;
+                matype = Some(ma[0]);
+                if ma[0] & 0x20 == 0 {
+                    isis[usize::from(ma[1] / 64)] |= 1 << (ma[1] % 64);
+                }
+            }
+        }
         let (modulation, fec, pilots, short) = if dvbs {
             (
                 Modulation::Qpsk,
@@ -951,6 +964,10 @@ impl Frontend for Tbs5927 {
             ts_bitrate: if locked { ts_bitrate } else { 0.0 },
             modcod,
             modcod_samples,
+            matype,
+            short_frames: (!dvbs && locked).then_some(m & 2 != 0),
+            pilots: (!dvbs && locked).then_some(m & 1 != 0),
+            isis,
         })
     }
 
@@ -970,6 +987,19 @@ impl Frontend for Tbs5927 {
             out.push((b[0] as i8, b[1] as i8));
         }
         Ok(out)
+    }
+
+    /// PDELCTRL1 `FILTER_EN` with `ISIENTRY` and `ISIBITENA` = 0xFF: only
+    /// frames of this ISI pass to the output.
+    fn set_isi(&mut self, isi: Option<u8>) -> Result<(), String> {
+        match isi {
+            Some(i) => {
+                self.w(0xF35E, i).map_err(err)?;
+                self.w(0xF35F, 0xFF).map_err(err)?;
+                self.w(0xF350, 0x20).map_err(err)
+            }
+            None => self.w(0xF350, 0x00).map_err(err),
+        }
     }
 
     fn open_ts(&mut self) -> Result<Box<dyn dbs_core::TsReader>, String> {

@@ -78,6 +78,22 @@ pub struct SignalInfo {
     /// value (index = DVB-S2 MODCOD, 0 = dummy frame). ACM carriers change
     /// it from frame to frame.
     pub modcod_samples: [u16; 32],
+    /// MATYPE-1 of the current BBHEADER (TS/GS, SIS/MIS, CCM/ACM, ISSYI,
+    /// NPD, roll-off), DVB-S2 only.
+    pub matype: Option<u8>,
+    /// Frame type and pilots of the current frame, DVB-S2 only.
+    pub short_frames: Option<bool>,
+    pub pilots: Option<bool>,
+    /// The ISIs (MATYPE-2) seen in this read's samples: bit n of word n/64.
+    pub isis: [u64; 4],
+}
+
+impl SignalInfo {
+    pub fn isi_list(&self) -> Vec<u8> {
+        (0..=255u8)
+            .filter(|&i| self.isis[usize::from(i / 64)] >> (i % 64) & 1 != 0)
+            .collect()
+    }
 }
 
 /// One point of an RF scan.
@@ -147,6 +163,11 @@ pub trait Frontend: Send {
     }
 
     /// Start the transport stream of the tuned carrier.
+    /// Pass only one stream (ISI) of a multistream carrier, or all (`None`).
+    fn set_isi(&mut self, _isi: Option<u8>) -> Result<(), String> {
+        Err("this receiver cannot filter streams".into())
+    }
+
     fn open_ts(&mut self) -> Result<Box<dyn TsReader>, String> {
         Err("this receiver gives no transport stream".into())
     }

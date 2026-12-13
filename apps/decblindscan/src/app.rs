@@ -944,7 +944,18 @@ impl eframe::App for App {
         egui::Panel::right("modcods")
             .resizable(false)
             .exact_size(250.0)
-            .show(ui, |ui| self.modcods.ui(ui, self.tuned_name.as_deref()));
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if let Some(c) = self.tuned_carrier.clone() {
+                        ui.label(RichText::new("Carrier").color(theme::ACCENT));
+                        if let Some(isi) = self.modcods.info(ui, &c, self.signal.as_ref()) {
+                            self.worker.send(Job::Isi(isi));
+                        }
+                        ui.separator();
+                    }
+                    self.modcods.ui(ui, self.tuned_name.as_deref());
+                });
+            });
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Discover => {
                 self.scan_bar(ui);
