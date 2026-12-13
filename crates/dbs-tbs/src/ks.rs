@@ -152,6 +152,11 @@ impl KsFilter {
         })
     }
 
+    /// The raw handle, for calls such as `KsCreatePin`.
+    pub fn raw(&self) -> HANDLE {
+        self.handle
+    }
+
     /// One IOCTL_KS_PROPERTY call. `request` starts with a [`KsProperty`]
     /// (and may carry more, for example a node id). Returns the bytes written.
     ///

@@ -133,3 +133,20 @@ After a power cycle (and no EBSpro) a blind scan found nothing, and `POWERI` was
 
 - The I/Q tab (layout A) reads symbols only while it is open and the carrier is locked. The MER on point 1 agrees with the demod SNR within 0.2 dB.
 
+## Transport stream from the 5927 (milestone 5, 2026-12-13)
+
+The TS comes through kernel streaming, with no DirectShow graph (`dbs_tbs::tspin`):
+
+1. Make an instance of each pin with `KsCreatePin` (ksuser.dll):
+   - receiver filter pin 1 (output): `MEDIATYPE_Stream` / `KSDATAFORMAT_SUBTYPE_BDA_MPEG2_TRANSPORT`, standard medium;
+   - receiver filter pin 0 (input) and tuner filter pin 1 (output): `MEDIASUBTYPE_MPEG2_TRANSPORT` with a `BDA_TRANSPORT_INFO` format (188-byte packets, 96256-byte frames), TBS medium `{F102C41F-7FA1-4842-A0C8-DC41176EC844}` id `0x8C803EA0`; the tuner output connects to the receiver input (`PinToHandle`);
+   - tuner filter pin 0 (input): `KSDATAFORMAT_TYPE_BDA_ANTENNA`. Without it, the tuner output stays "not connected".
+2. Set every pin to ACQUIRE, PAUSE, then RUN (`KSPROPERTY_CONNECTION_STATE`).
+3. Read 96256-byte buffers with `IOCTL_KS_READ_STREAM` (`0x2F4017`, function 5).
+
+Findings:
+
+- The driver gives back full buffers at once. About 10 in 11 are all zero; `dbs_core::ts::TsAligner` drops them and finds the sync.
+- After a cold start `TSSYNC` (`0xF375`) is `0x20`, and the sync byte comes out as `0x00`. EBSpro has `0x00`, which gives `0x47`. `init()` now writes `TSSYNC` and `TSCFGL` (`0xF374` = `0x20`).
+- 12554.561 V: 16.319 Mbit/s for 10 s, the same as `TSBITRATE`. The only continuity gaps are in the first 214 packets. ffprobe shows one H.264 1080 programme with four MP2 tracks, and ffmpeg decodes pictures.
+

@@ -148,6 +148,8 @@ const COLD_INIT: &[(u16, u8)] = &[
     (0xF35F, 0xFF), // ISIBITENA
     (0xF36F, 0x20), // PDELCTRL3
     (0xF372, 0x00), // TSCFGH
+    (0xF374, 0x20), // TSCFGL
+    (0xF375, 0x00), // TSSYNC: 0x20 (cold) gives 0x00 in place of the 0x47 sync byte
 ];
 /// P2_NBITER_NF1..SF27: LDPC iterations, 100 for each MODCOD in the lock dump.
 const NBITER: std::ops::RangeInclusive<u16> = 0xFAC0..=0xFAF3;
