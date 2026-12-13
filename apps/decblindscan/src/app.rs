@@ -21,6 +21,7 @@ enum Tab {
     Discover,
     RfScan,
     Iq,
+    Player,
     Log,
 }
 
@@ -43,6 +44,8 @@ pub struct Start {
     pub mode1: bool,
     /// Open the I/Q tab (with `--tune`: after the tune).
     pub iq: bool,
+    /// Open the Player tab (with `--tune`: after the tune).
+    pub player: bool,
     /// The row (sorted by frequency) that `--tune` tunes.
     pub tune_index: usize,
 }
@@ -98,9 +101,11 @@ pub struct App {
     discover: Discover,
     rf: RfScan,
     iq: IqView,
+    player: crate::playerview::PlayerView,
     tuned_carrier: Option<dbs_core::Carrier>,
     /// `--iq`: open the I/Q tab when a tune starts.
     iq_after_tune: bool,
+    player_after_tune: bool,
     blind_mode: BlindMode,
     rf_scanning: Option<ScanState>,
     log: Vec<String>,
@@ -242,8 +247,10 @@ impl App {
             discover: Discover::default(),
             rf: RfScan::default(),
             iq: IqView::default(),
+            player: crate::playerview::PlayerView::default(),
             tuned_carrier: None,
             iq_after_tune: start.iq,
+            player_after_tune: start.player,
             blind_mode: if start.mode1 {
                 BlindMode::Frequencies
             } else {
@@ -364,6 +371,9 @@ impl App {
         self.iq.clear();
         if self.iq_after_tune {
             self.tab = Tab::Iq;
+        }
+        if self.player_after_tune {
+            self.tab = Tab::Player;
         }
         self.signal = None;
         self.worker.send(Job::Tune {
@@ -489,6 +499,7 @@ impl App {
                 (Tab::Discover, format!("Discover ({n})")),
                 (Tab::RfScan, "RF Scan".to_string()),
                 (Tab::Iq, "I/Q".to_string()),
+                (Tab::Player, "Player".to_string()),
                 (Tab::Log, format!("Log ({})", self.log.len())),
             ];
             for (tab, label) in tabs {
@@ -828,6 +839,8 @@ impl eframe::App for App {
         // Read I/Q symbols only while the I/Q tab shows a locked carrier.
         let iq_on = self.tab == Tab::Iq && self.signal.is_some_and(|s| s.locked);
         self.worker.set_iq(iq_on, self.iq.point);
+        let ts = self.worker.ts.clone();
+        self.player.tick(ctx, &ts);
         if iq_on {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -860,6 +873,7 @@ impl eframe::App for App {
                     self.worker.set_iq(true, p);
                 }
             }
+            Tab::Player => self.player.ui(ui, &ts),
             Tab::Log => {
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)

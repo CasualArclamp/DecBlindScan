@@ -18,7 +18,7 @@ use dbs_core::{
     ScanRange, SignalInfo, Standard, dvbs2,
 };
 
-use crate::ks;
+use crate::ks::{self, KsFilter};
 use crate::qbox::{Qbox, STV0910_ADDR as D};
 use crate::stv6120::{self, ADDR as T, TUNER1};
 
@@ -832,6 +832,22 @@ impl Frontend for Tbs5927 {
             out.push((b[0] as i8, b[1] as i8));
         }
         Ok(out)
+    }
+
+    fn open_ts(&mut self) -> Result<Box<dyn dbs_core::TsReader>, String> {
+        if self.tuned.is_none() {
+            return Err("no carrier is tuned".into());
+        }
+        let find = |cat| {
+            ks::interfaces(&cat)
+                .into_iter()
+                .find(|p| p.to_ascii_lowercase().contains(PID))
+                .ok_or_else(|| format!("no {PID} filter"))
+        };
+        let tuner = KsFilter::open(&find(ks::KSCATEGORY_BDA_NETWORK_TUNER)?).map_err(err)?;
+        let recv = KsFilter::open(&find(ks::KSCATEGORY_BDA_RECEIVER_COMPONENT)?).map_err(err)?;
+        let pin = crate::tspin::TsPin::open(tuner, recv).map_err(|e| format!("TS pins: {e}"))?;
+        Ok(Box::new(pin))
     }
 
     fn rf_scan(

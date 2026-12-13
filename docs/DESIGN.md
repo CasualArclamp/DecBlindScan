@@ -14,7 +14,7 @@
   2. RF scan: the STV0910 AGC sweep. One sweep takes tens of seconds. **Done.**
   3. Blind scan on the TBS 5927 (Blindscan 1 and 2), tune and status. **Done.**
   4. I/Q: demodulator symbols only. The receiver gives no baseband samples, so there is no waterfall. **Done.**
-  5. PSI tree and built-in playback (DecSAT `decsat-video`, `decsat-ts`, `decsat-audio`).
+  5. PSI tree and built-in playback (DecSAT `decsat-video`, `decsat-ts`, `decsat-audio`). **Done.**
   6. GSE IP decoding (DecSAT `decsat-gse`, `decsat-ip`). The 49 MS/s MIS/ACM carriers show MATYPE TS/GS = 01 (generic continuous): most likely GSE. The 5927 must then give BBFRAMEs, not TS.
      - Live to Wireshark: pcap (LINKTYPE_RAW) into Wireshark's standard input, as DecSAT does (`decsat_ip::pcap::PcapWriter`).
      - A dedicated IP tab: DNS names (`decsat_ip::dns`), SIP calls (`decsat_ip::ed137` SIP reader), and other useful traffic (top talkers, multicast groups, HTTP hosts, TLS server names).
@@ -149,4 +149,12 @@ Findings:
 - The driver gives back full buffers at once. About 10 in 11 are all zero; `dbs_core::ts::TsAligner` drops them and finds the sync.
 - After a cold start `TSSYNC` (`0xF375`) is `0x20`, and the sync byte comes out as `0x00`. EBSpro has `0x00`, which gives `0x47`. `init()` now writes `TSSYNC` and `TSCFGL` (`0xF374` = `0x20`).
 - 12554.561 V: 16.319 Mbit/s for 10 s, the same as `TSBITRATE`. The only continuity gaps are in the first 214 packets. ffprobe shows one H.264 1080 programme with four MP2 tracks, and ffmpeg decodes pictures.
+
+## Player tab (layout C, 2026-12-13)
+
+- DecSAT crates `decsat-ts`, `decsat-video` and `decsat-audio` come in as git dependencies, pinned to tag `v1.9.0`.
+- After a tune that locks, the worker opens the TS (`Frontend::open_ts`). A `ts` thread (`tsfeed.rs`) aligns the packets, feeds `decsat_ts::TsAnalyser`, and hands batches to the player tap. Every new job stops the stream.
+- The tab: services on the left (click one to play), the picture on the right, and the PID table under them (type, service, Mbit/s with a bar, CC errors, scrambled). The first service with video plays at once.
+- The simulator plays a TS file: set `DBS_SIM_TS` to its path.
+- Hardware check, 12554.561 V: 4599 pictures in about 95 s (50/s), 0 dropped, one ffmpeg start, clock "sound". ffmpeg reported 374 decode errors; most likely these are from the start, before the first full picture (not checked).
 

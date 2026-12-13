@@ -355,6 +355,12 @@ fn io(
     }
 }
 
+impl dbs_core::TsReader for TsPin {
+    fn read(&mut self, buf: &mut Vec<u8>) -> Result<usize, String> {
+        TsPin::read(self, buf, 1000).map_err(|e| format!("TS read: {e}"))
+    }
+}
+
 impl Drop for TsPin {
     fn drop(&mut self) {
         for &h in self.pins.iter().rev() {

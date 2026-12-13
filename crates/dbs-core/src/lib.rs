@@ -16,5 +16,5 @@ pub mod sim;
 pub mod ts;
 
 pub use carrier::{Carrier, Coding, Fec, Modulation, Pol, RollOff, Standard};
-pub use frontend::{BlindMode, Frontend, RfPoint, ScanEvent, ScanRange, SignalInfo};
+pub use frontend::{BlindMode, Frontend, RfPoint, ScanEvent, ScanRange, SignalInfo, TsReader};
 pub use lnb::Lnb;

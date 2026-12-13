@@ -98,6 +98,14 @@ pub fn rf_steps(lnb: &Lnb, range: &ScanRange, step_khz: u32) -> Vec<(u32, u32, b
     out
 }
 
+/// A running transport stream. Dropping it stops the stream.
+pub trait TsReader: Send {
+    /// Read the next piece of the stream into `buf` (cleared first). It
+    /// waits about a second at most; 0 bytes means nothing came. The bytes
+    /// need not start on a packet: see [`crate::ts::TsAligner`].
+    fn read(&mut self, buf: &mut Vec<u8>) -> Result<usize, String>;
+}
+
 /// A satellite receiver.
 pub trait Frontend: Send {
     /// The name that the device list shows.
@@ -124,6 +132,11 @@ pub trait Frontend: Send {
     /// meaning depends on the receiver.
     fn iq_symbols(&mut self, _n: usize, _point: u8) -> Result<Vec<(i8, i8)>, String> {
         Err("this receiver gives no I/Q symbols".into())
+    }
+
+    /// Start the transport stream of the tuned carrier.
+    fn open_ts(&mut self) -> Result<Box<dyn TsReader>, String> {
+        Err("this receiver gives no transport stream".into())
     }
 
     /// Sweep one range in RF steps and report a level for each step.

@@ -6,7 +6,9 @@ use std::thread;
 use std::time::Duration;
 
 use crate::carrier::{Carrier, Coding, Fec, Modulation, Pol, RollOff, Standard};
-use crate::frontend::{BlindMode, Frontend, RfPoint, ScanEvent, ScanRange, SignalInfo, rf_steps};
+use crate::frontend::{
+    BlindMode, Frontend, RfPoint, ScanEvent, ScanRange, SignalInfo, TsReader, rf_steps,
+};
 use crate::lnb::Lnb;
 
 pub struct SimFrontend {
@@ -267,9 +269,41 @@ impl SimFrontend {
     }
 }
 
+/// The simulator's transport stream: a TS file named by `DBS_SIM_TS`, read
+/// in a loop at its carrier's rate (2 MB/s, about 16 Mbit/s).
+struct FileTs {
+    data: Vec<u8>,
+    pos: usize,
+}
+
+impl TsReader for FileTs {
+    fn read(&mut self, buf: &mut Vec<u8>) -> Result<usize, String> {
+        const PIECE: usize = 188 * 512;
+        thread::sleep(Duration::from_millis(47));
+        buf.clear();
+        let end = (self.pos + PIECE).min(self.data.len());
+        buf.extend_from_slice(&self.data[self.pos..end]);
+        self.pos = if end == self.data.len() { 0 } else { end };
+        Ok(buf.len())
+    }
+}
+
 impl Frontend for SimFrontend {
     fn name(&self) -> String {
         "Simulated tuner (no hardware)".into()
+    }
+
+    fn open_ts(&mut self) -> Result<Box<dyn TsReader>, String> {
+        if self.tuned.is_none() {
+            return Err("no carrier is tuned".into());
+        }
+        let path = std::env::var("DBS_SIM_TS")
+            .map_err(|_| "the simulator plays a TS file: set DBS_SIM_TS to its path".to_string())?;
+        let data = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+        if data.is_empty() {
+            return Err(format!("{path}: empty"));
+        }
+        Ok(Box::new(FileTs { data, pos: 0 }))
     }
 
     fn blind_scan(

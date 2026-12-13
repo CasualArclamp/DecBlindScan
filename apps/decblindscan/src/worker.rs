@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::tsfeed::{TsFeed, TsShared};
 use dbs_core::{BlindMode, Carrier, Frontend, Lnb, RfPoint, ScanEvent, ScanRange, SignalInfo};
 
 pub enum Job {
@@ -62,6 +63,8 @@ pub struct Worker {
     /// Read I/Q symbols while a carrier is tuned (the I/Q tab is open).
     iq_on: Arc<AtomicBool>,
     iq_point: Arc<AtomicU8>,
+    /// The tuned carrier's transport stream.
+    pub ts: Arc<TsShared>,
 }
 
 impl Worker {
@@ -75,6 +78,8 @@ impl Worker {
         let iq_on = Arc::new(AtomicBool::new(false));
         let iq_point = Arc::new(AtomicU8::new(1));
         let (iq_on2, iq_point2) = (iq_on.clone(), iq_point.clone());
+        let ts = Arc::new(TsShared::default());
+        let ts2 = ts.clone();
         thread::Builder::new()
             .name("tuner".into())
             .spawn(move || {
@@ -86,6 +91,7 @@ impl Worker {
                 // While a carrier is tuned, poll its status about twice a second,
                 // and read I/Q symbols in between when the I/Q tab asks for them.
                 let mut tuned = false;
+                let mut feed: Option<TsFeed> = None;
                 let mut last_signal = Instant::now();
                 loop {
                     let iq = tuned && iq_on2.load(Ordering::Relaxed);
@@ -115,6 +121,8 @@ impl Worker {
                         Err(_) => return,
                     };
                     busy2.store(true, Ordering::Relaxed);
+                    // Every job moves the tuner: the stream of the old carrier ends.
+                    drop(feed.take());
                     stop2.store(false, Ordering::Relaxed);
                     match job {
                         Job::Scan { lnb, ranges, mode } => {
@@ -195,7 +203,17 @@ impl Worker {
                             match fe.tune(&lnb, &carrier) {
                                 Ok(s) => {
                                     tuned = true;
+                                    let locked = s.locked;
                                     send(Event::Signal(s));
+                                    if locked {
+                                        match fe.open_ts() {
+                                            Ok(r) => feed = Some(TsFeed::start(r, ts2.clone())),
+                                            Err(e) => {
+                                                *ts2.error.lock().unwrap() = Some(e.clone());
+                                                send(Event::Log(format!("No TS: {e}")));
+                                            }
+                                        }
+                                    }
                                 }
                                 Err(e) => {
                                     tuned = false;
@@ -215,6 +233,7 @@ impl Worker {
             busy,
             iq_on,
             iq_point,
+            ts,
         }
     }
 
