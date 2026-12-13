@@ -23,6 +23,13 @@ use crate::qbox::{Qbox, STV0910_ADDR as D};
 use crate::stv6120::{self, ADDR as T, TUNER1};
 
 const PID: &str = "pid_5927";
+/// TBS 5927SE (USB\\VID_734C&PID_5929, Device Manager, 2026-12-13).
+const PID_SE: &str = "pid_5929";
+
+/// True for a known 5927 or 5927SE product id.
+fn known(key: &str) -> bool {
+    key.ends_with(PID) || key.ends_with(PID_SE)
+}
 /// P1_I2CRPT: the I2C repeater to the tuner. 0x34 after power-up.
 const I2CRPT: u16 = 0xF12A;
 const RPT_CLOSED: u8 = 0x34;
@@ -203,7 +210,7 @@ fn tbs_tuners() -> Vec<String> {
         .into_iter()
         .filter(|p| p.to_ascii_lowercase().contains(VID))
         .collect();
-    v.sort_by_key(|p| !p.to_ascii_lowercase().contains(PID));
+    v.sort_by_key(|p| !known(&device_key(p)));
     v
 }
 
@@ -222,9 +229,7 @@ fn find_device() -> io::Result<(Qbox, String)> {
             continue;
         };
         let key = device_key(&path);
-        if key.ends_with(PID)
-            || q.read_reg(crate::qbox::STV0910_ADDR, MID).ok() == Some(MID_STV0910)
-        {
+        if known(&key) || q.read_reg(crate::qbox::STV0910_ADDR, MID).ok() == Some(MID_STV0910) {
             return Ok((q, key));
         }
     }
@@ -796,6 +801,8 @@ impl Frontend for Tbs5927 {
     fn name(&self) -> String {
         if self.key.ends_with(PID) {
             "TBS 5927 USB DVB-S2 Tuner".into()
+        } else if self.key.ends_with(PID_SE) {
+            "TBS 5927SE USB DVB-S2 Tuner".into()
         } else {
             format!("TBS STV0910 USB tuner ({})", self.key.replace('&', " "))
         }
@@ -1102,5 +1109,7 @@ mod device_tests {
             super::device_key(r"\\?\USB#VID_734C&PID_5928#x"),
             "vid_734c&pid_5928"
         );
+        assert!(super::known("vid_734c&pid_5929"));
+        assert!(!super::known("vid_734c&pid_5928"));
     }
 }
