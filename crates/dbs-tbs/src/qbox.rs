@@ -124,7 +124,7 @@ impl Qbox {
 
     /// TBSACCESS (ID 18): LNB voltage or 22 kHz. `TBS_ACCESS_STRUCT` is 536 bytes
     /// (AltBDA2 `qboxbda.h`; MediaPortal `TbsAccessParamsSize = 0x218`).
-    fn tbs_access(&self, mode: u32, tone: u32, power: u32) -> io::Result<()> {
+    pub fn tbs_access(&self, mode: u32, tone: u32, power: u32) -> io::Result<()> {
         let mut s = [0u8; 536];
         s[0..4].copy_from_slice(&mode.to_le_bytes());
         s[4..8].copy_from_slice(&tone.to_le_bytes());
@@ -138,16 +138,34 @@ impl Qbox {
     }
 
     /// LNB supply: `None` = off, `Some(13)` or `Some(18)` volts.
+    ///
+    /// Measured on the 5927 (2026-12-13, meter on the line): mode 2 (13 V)
+    /// alone gives no voltage. Mode 3 ("on") switches the supply on; after it,
+    /// modes 1 (18 V) and 2 (13 V) select the voltage. Mode 0 is off.
     pub fn set_lnb_power(&self, volts: Option<u8>) -> io::Result<()> {
-        let power = match volts {
-            None => 0,
-            Some(18) => 1,
-            Some(_) => 2,
-        };
-        self.tbs_access(0, 0, power)
+        match volts {
+            None => self.tbs_access(0, 0, 0),
+            Some(v) => {
+                self.tbs_access(0, 0, 3)?;
+                self.tbs_access(0, 0, if v >= 18 { 1 } else { 2 })
+            }
+        }
     }
 
     pub fn set_22k(&self, on: bool) -> io::Result<()> {
         self.tbs_access(2, u32::from(on), 0)
+    }
+
+    /// The old QBOX LNB call (ID 4, `QBOXDVBSCMD.LNB_POWER`, 288 bytes; AltBDA2 `tbsbda.cpp`).
+    pub fn old_lnb_power(&self, on: bool, polarity: u8) -> io::Result<()> {
+        let mut s = [0u8; 288];
+        s[16] = polarity;
+        s[17] = u8::from(on);
+        let req = KsProperty {
+            set: QBOX_SET,
+            id: 4,
+            flags: KSPROPERTY_TYPE_SET,
+        };
+        self.filter.ioctl(ks::as_bytes(&req), &mut s).map(|_| ())
     }
 }

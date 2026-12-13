@@ -40,6 +40,8 @@ One tuner does one job at a time. The GUI sends jobs to a tuner thread (`apps/de
 - The STV6120 (`0xC0`, behind the repeater `0xF12A`) has **8-bit** register addresses. Use `read_regs8`/`write_regs8`. A 16-bit address write sends a data byte into register 0.
 - Repeater: the value after a replug is `0x34`. Open = `(v & !0x86) | 0x80`, close = `v`. `0xBA` (bit 1 set) does not pass the tuner.
 - The 5927 uses STV6120 tuner 2 (registers `0x0C`-`0x12`).
+- LNB power is a USB request to the bridge chip, not a demod register. On Windows it is QBOX ID 18 (TBSACCESS): mode 3 switches the supply on, then mode 1 (18 V) or 2 (13 V) selects the voltage. Mode 2 alone gives no voltage. Checked with a meter.
+- A cold demod (after a power cycle) has no running AGC. The setup that EBSpro writes is in the difference of two register dumps (`reg_probe dump`), cold and locked.
 - I/Q: `ISYMB`/`QSYMB` is one register pair, so each symbol costs one call. That gives about 80 symbols a second.
 
 ## Licence of the reference code

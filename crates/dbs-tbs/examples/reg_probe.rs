@@ -103,6 +103,14 @@ fn main() {
                 }
                 text.push('\n');
             }
+            // "dump NAME demod": demod only, no repeater (safe while another program runs).
+            if args.get(2).is_some_and(|s| s == "demod") {
+                std::fs::create_dir_all("out").unwrap();
+                let path = format!("out/dump_{name}.txt");
+                std::fs::write(&path, text).unwrap();
+                println!("wrote {path}");
+                return;
+            }
             let rpt = q.read_reg(D, 0xF12A).unwrap();
             q.write_regs(D, 0xF12A, &[(rpt & !0x86) | 0x80]).unwrap();
             let mut t = [0u8; 25];
@@ -118,6 +126,93 @@ fn main() {
             let path = format!("out/dump_{name}.txt");
             std::fs::write(&path, text).unwrap();
             println!("wrote {path}");
+        }
+        "lnb" => {
+            // reg_probe lnb VOLTS SECS: LNB on through TBSACCESS, hold, then off.
+            let volts = arg(1, 13) as u8;
+            let secs = arg(2, 30) as u64;
+            let r = q.set_lnb_power(Some(volts));
+            eprintln!("LNB {volts} V: {r:?}; holding {secs} s");
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+            let r = q.set_lnb_power(None);
+            eprintln!("LNB off: {r:?}");
+        }
+        "lnbone" => {
+            // reg_probe lnbone A|B|C: one LNB call, hold 20 s, all off.
+            let r = match args.get(1).map_or("A", String::as_str) {
+                "A" => q.tbs_access(0, 0, 3),
+                "B" => q.tbs_access(0, 0, 2),
+                "H" => q.tbs_access(0, 0, 1),
+                _ => q.old_lnb_power(true, 0),
+            };
+            println!("on: {r:?}");
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            println!(
+                "off: {:?} {:?}",
+                q.old_lnb_power(false, 0),
+                q.tbs_access(0, 0, 0)
+            );
+        }
+        "lnbvolts" => {
+            let hold = || std::thread::sleep(std::time::Duration::from_secs(15));
+            println!("1 on: {:?}", q.tbs_access(0, 0, 3));
+            hold();
+            println!("2 18 V: {:?}", q.tbs_access(0, 0, 1));
+            hold();
+            println!("3 13 V: {:?}", q.tbs_access(0, 0, 2));
+            hold();
+            println!("off: {:?}", q.tbs_access(0, 0, 0));
+        }
+        "tone" => {
+            // reg_probe tone [13|18]
+            let hold = || std::thread::sleep(std::time::Duration::from_secs(15));
+            let v = if arg(1, 13) == 18 { 1 } else { 2 };
+            println!(
+                "on, mode {v}: {:?} {:?}",
+                q.tbs_access(0, 0, 3),
+                q.tbs_access(0, 0, v)
+            );
+            println!("1 22k on: {:?}", q.set_22k(true));
+            hold();
+            println!("2 22k off: {:?}", q.set_22k(false));
+            hold();
+            println!("3 22k on: {:?}", q.set_22k(true));
+            hold();
+            println!("off: {:?} {:?}", q.set_22k(false), q.tbs_access(0, 0, 0));
+        }
+        "lnbtry" => {
+            let now = || {
+                let t = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs();
+                format!("{:02}:{:02}:{:02}", t / 3600 % 24, t / 60 % 60, t % 60)
+            };
+            let hold = || std::thread::sleep(std::time::Duration::from_secs(10));
+            println!(
+                "{} A: TBSACCESS mode ON (3): {:?}",
+                now(),
+                q.tbs_access(0, 0, 3)
+            );
+            hold();
+            println!(
+                "{} B: then TBSACCESS 13 V (2): {:?}",
+                now(),
+                q.tbs_access(0, 0, 2)
+            );
+            hold();
+            println!(
+                "{} C: old ID 4 LNB_POWER 1: {:?}",
+                now(),
+                q.old_lnb_power(true, 0)
+            );
+            hold();
+            println!(
+                "{} off: {:?} {:?}",
+                now(),
+                q.old_lnb_power(false, 0),
+                q.tbs_access(0, 0, 0)
+            );
         }
         "status" => {
             for (name, base) in [("path 0xF2xx", 0xF200u16), ("path 0xF4xx", 0xF400)] {
