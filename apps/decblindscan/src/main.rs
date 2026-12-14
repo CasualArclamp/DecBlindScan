@@ -35,6 +35,7 @@ fn main() -> eframe::Result {
     let mut player = false;
     let mut ip_tab = false;
     let mut transponder_tab = false;
+    let mut log_tab = false;
     let mut search = false;
     let mut diseqc = dbs_core::Diseqc::None;
     let mut satellite_tab = false;
@@ -55,6 +56,7 @@ fn main() -> eframe::Result {
             "--player" => player = true,
             "--ip" => ip_tab = true,
             "--transponder" => transponder_tab = true,
+            "--log" => log_tab = true,
             "--search" => search = true,
             "--satellite" => satellite_tab = true,
             // --diseqc c1..c4 | u1..u16 | a | b
@@ -117,6 +119,7 @@ fn main() -> eframe::Result {
                     player,
                     ip: ip_tab,
                     transponder: transponder_tab,
+                    log: log_tab,
                     search,
                     settings,
                     settings_error,

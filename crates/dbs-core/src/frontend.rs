@@ -15,6 +15,28 @@ pub struct ScanRange {
 }
 
 impl ScanRange {
+    /// Split the range at the 22 kHz band switch of a universal LNB: one
+    /// tuner setting cannot cover both bands. The low part stops 1 kHz
+    /// under the switch frequency. A range on one band stays as it is.
+    pub fn split_at_switch(&self, lnb: &Lnb) -> Vec<ScanRange> {
+        let s = lnb.switch_khz;
+        if s == 0 || self.start_khz >= s || self.stop_khz < s {
+            return vec![*self];
+        }
+        let mut out = Vec::new();
+        if self.start_khz < s - 1 {
+            out.push(ScanRange {
+                stop_khz: s - 1,
+                ..*self
+            });
+        }
+        out.push(ScanRange {
+            start_khz: s,
+            ..*self
+        });
+        out
+    }
+
     pub fn span_khz(&self) -> u32 {
         self.stop_khz.saturating_sub(self.start_khz)
     }
@@ -228,5 +250,32 @@ pub trait Frontend: Send {
         _point: &mut dyn FnMut(RfPoint) -> bool,
     ) -> Result<(), String> {
         Err("this receiver has no RF scan".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_at_band_switch() {
+        let lnb = Lnb::default();
+        let r = ScanRange {
+            start_khz: 10_700_000,
+            stop_khz: 12_750_000,
+            pol: Pol::H,
+        };
+        let p = r.split_at_switch(&lnb);
+        assert_eq!(p.len(), 2);
+        assert_eq!((p[0].start_khz, p[0].stop_khz), (10_700_000, 11_699_999));
+        assert_eq!((p[1].start_khz, p[1].stop_khz), (11_700_000, 12_750_000));
+        assert!(p.iter().all(|x| x.pol == Pol::H));
+        // One band, or a single-LO LNB: no split.
+        let low = ScanRange {
+            stop_khz: 11_600_000,
+            ..r
+        };
+        assert_eq!(low.split_at_switch(&lnb), vec![low]);
+        assert_eq!(r.split_at_switch(&Lnb::single(10_600_000)), vec![r]);
     }
 }

@@ -327,3 +327,11 @@ EBSpro's manual "Search Carrier" panel.
 - Checked on the 5927: with a wrong code (Gold 777) set before the search, the search found 12406.9 V with Gold 0 (order 3, 5, 7, 9, 11, 0: 2.3 s in `pls_probe`; 5.6 s in the app with the normal order). Not checked: a carrier that is really scrambled.
 - The Transponder tab content is in the middle of the tab.
 
+## Ranges across the band switch (2026-12-14)
+
+- A user report: a range such as 10700-12750 MHz gave the error "the range is outside the tuner IF range, or it crosses the 22 kHz switch". The user had to enter each band as its own range.
+- `ScanRange::split_at_switch` now splits a range at the switch frequency of a universal LNB. The low part stops 1 kHz under the switch. A single-LO LNB has no split.
+- The blind scan, the RF scan and the Transponder search use it. The Satellite tab still shows the range as one row.
+- `--log` opens the Log tab at start.
+- Checked on the 5927: one range 11650-11750 V scanned as 11650-11699 and 11700-11750, with no error.
+

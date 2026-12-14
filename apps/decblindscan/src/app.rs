@@ -54,6 +54,8 @@ pub struct Start {
     /// search with the saved form.
     pub transponder: bool,
     pub search: bool,
+    /// Show the Log tab at start (`--log`).
+    pub log: bool,
     /// The row (sorted by frequency) that `--tune` tunes.
     pub tune_index: usize,
     /// The settings file as loaded, and an error from the load.
@@ -295,6 +297,9 @@ impl App {
         if start.search {
             app.start_search();
         }
+        if start.log {
+            app.tab = Tab::Log;
+        }
         app.show_saved_carriers();
         if start.scan {
             app.start_scan();
@@ -439,14 +444,18 @@ impl App {
         self.log.push(line);
     }
 
+    /// The enabled ranges, split at the band switch of a universal LNB.
     fn enabled_ranges(&self) -> Vec<ScanRange> {
         self.ranges
             .iter()
             .filter(|r| r.enabled && r.stop_mhz > r.start_mhz)
-            .map(|r| ScanRange {
-                start_khz: (r.start_mhz * 1000.0).round() as u32,
-                stop_khz: (r.stop_mhz * 1000.0).round() as u32,
-                pol: r.pol,
+            .flat_map(|r| {
+                ScanRange {
+                    start_khz: (r.start_mhz * 1000.0).round() as u32,
+                    stop_khz: (r.stop_mhz * 1000.0).round() as u32,
+                    pol: r.pol,
+                }
+                .split_at_switch(&self.lnb)
             })
             .collect()
     }

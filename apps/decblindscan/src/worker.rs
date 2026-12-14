@@ -239,22 +239,31 @@ impl Worker {
                                 pol.label()
                             )));
                             let mut all = Vec::new();
-                            let r = fe.blind_scan(&lnb, &range, BlindMode::Device, &mut |e| {
-                                if stop2.load(Ordering::Relaxed) {
-                                    return false;
-                                }
-                                match e {
-                                    ScanEvent::Found(c) => all.push(c),
-                                    ScanEvent::Log(s) => {
-                                        send(Event::Log(s));
+                            // A window across the band switch is two scans.
+                            let parts = range.split_at_switch(&lnb);
+                            for part in &parts {
+                                let r = fe.blind_scan(&lnb, part, BlindMode::Device, &mut |e| {
+                                    if stop2.load(Ordering::Relaxed) {
+                                        return false;
                                     }
-                                    _ => {}
+                                    match e {
+                                        ScanEvent::Found(c) => all.push(c),
+                                        ScanEvent::Log(s) => {
+                                            send(Event::Log(s));
+                                        }
+                                        _ => {}
+                                    }
+                                    true
+                                });
+                                if let Err(e) = r {
+                                    send(Event::Error(e));
                                 }
-                                true
-                            });
-                            if let Err(e) = r {
-                                send(Event::Error(e));
                             }
+                            let code_range = parts
+                                .iter()
+                                .copied()
+                                .find(|p| (p.start_khz..=p.stop_khz).contains(&freq_khz))
+                                .unwrap_or(range);
                             let ok: Vec<Carrier> = all
                                 .into_iter()
                                 .filter(|c| c.freq_khz.abs_diff(freq_khz) <= range_khz)
@@ -274,7 +283,7 @@ impl Worker {
                                 let mut tried = 0u32;
                                 let r = fe.pls_search(
                                     &lnb,
-                                    &range,
+                                    &code_range,
                                     min_sr,
                                     &mut dbs_core::pls_search_order(),
                                     &mut |c| {
