@@ -31,9 +31,10 @@ const SUBTYPE_BDA_MPEG2_TRANSPORT: GUID = GUID::from_u128(0xf4aeb342_0329_4fdd_a
 const MEDIASUBTYPE_MPEG2_TRANSPORT: GUID = GUID::from_u128(0xe06d8023_db46_11cf_b4d1_00805f6cbbea);
 /// KSDATAFORMAT_SPECIFIER_BDA_TRANSPORT (bdamedia.h).
 const SPECIFIER_BDA_TRANSPORT: GUID = GUID::from_u128(0x8deda6fd_ac5f_4334_8ecf_a4ba8fa7d0f0);
-/// The tuner filter's output medium on the 5927 (from KSPROPERTY_PIN_MEDIUMS).
-const TBS_MEDIUM: GUID = GUID::from_u128(0xf102c41f_7fa1_4842_a0c8_dc41176ec844);
-const TBS_MEDIUM_ID: u32 = 0x8c80_3ea0;
+/// KSPROPSETID_Pin.
+const KSPROPSETID_PIN: GUID = GUID::from_u128(0x8c134960_51ad_11cf_878a_94f801c10000);
+/// KSPROPERTY_PIN_MEDIUMS.
+const PIN_MEDIUMS: u32 = 6;
 /// KSDATAFORMAT_TYPE_BDA_ANTENNA, the tuner filter's input.
 const TYPE_BDA_ANTENNA: GUID = GUID::from_u128(0x71985f41_1ca1_11d3_9cc8_00c04f7971e0);
 /// MEDIASUBTYPE_None.
@@ -44,6 +45,7 @@ const KSDATAFORMAT_SPECIFIER_NONE: GUID = GUID::from_u128(0x0f6417d6_c318_11d0_a
 pub const BUF: usize = 188 * 512;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct KsIdentifier {
     set: GUID,
     id: u32,
@@ -117,6 +119,39 @@ pub struct TsPin {
 
 unsafe impl Send for TsPin {}
 
+/// The first medium of a pin (KSPROPERTY_PIN_MEDIUMS). The TBS driver
+/// gives the tuner-receiver link a medium id that changes each time it
+/// loads the box (0x8C803EA0 one day, 0xF8802390 the next, 2026-12-14), so
+/// it must be read, not stored.
+fn pin_medium(filter: &KsFilter, pin: u32) -> io::Result<KsIdentifier> {
+    let mut input = ks::as_bytes(&ks::KsProperty {
+        set: KSPROPSETID_PIN,
+        id: PIN_MEDIUMS,
+        flags: ks::KSPROPERTY_TYPE_GET,
+    })
+    .to_vec();
+    input.extend_from_slice(&pin.to_le_bytes());
+    input.extend_from_slice(&0u32.to_le_bytes());
+    // KSMULTIPLE_ITEM (size, count), then 24-byte KSIDENTIFIERs.
+    let mut out = [0u8; 8 + 24 * 4];
+    filter.ioctl(&input, &mut out)?;
+    if u32::from_le_bytes([out[4], out[5], out[6], out[7]]) == 0 {
+        return Err(io::Error::other(format!("pin {pin} has no medium")));
+    }
+    let m = &out[8..32];
+    let le32 = |o: usize| u32::from_le_bytes([m[o], m[o + 1], m[o + 2], m[o + 3]]);
+    Ok(KsIdentifier {
+        set: GUID {
+            data1: le32(0),
+            data2: u16::from_le_bytes([m[4], m[5]]),
+            data3: u16::from_le_bytes([m[6], m[7]]),
+            data4: m[8..16].try_into().unwrap(),
+        },
+        id: le32(16),
+        flags: le32(20),
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fmt {
     Antenna,
@@ -128,7 +163,7 @@ fn create(
     filter: &KsFilter,
     pin_id: u32,
     fmt: Fmt,
-    tbs_medium: bool,
+    medium: Option<KsIdentifier>,
     to: HANDLE,
 ) -> io::Result<HANDLE> {
     let tuner_fmt = fmt == Fmt::Transport;
@@ -139,19 +174,11 @@ fn create(
                 id: 0,
                 flags: 0,
             },
-            medium: if tbs_medium {
-                KsIdentifier {
-                    set: TBS_MEDIUM,
-                    id: TBS_MEDIUM_ID,
-                    flags: 0,
-                }
-            } else {
-                KsIdentifier {
-                    set: KSMEDIUMSETID_STANDARD,
-                    id: 0,
-                    flags: 0,
-                }
-            },
+            medium: medium.unwrap_or(KsIdentifier {
+                set: KSMEDIUMSETID_STANDARD,
+                id: 0,
+                flags: 0,
+            }),
             pin_id,
             pin_to_handle: to,
             priority_class: 0x4000_0000,
@@ -209,17 +236,19 @@ impl TsPin {
             pins: Vec::new(),
             _filters: Vec::new(),
         };
-        let out = create(&receiver, 1, Fmt::BdaTransport, false, null_mut())
+        let link = pin_medium(&tuner, 1)
+            .map_err(|e| io::Error::new(e.kind(), format!("tuner output medium: {e}")))?;
+        let out = create(&receiver, 1, Fmt::BdaTransport, None, null_mut())
             .map_err(|e| io::Error::new(e.kind(), format!("receiver output: {e}")))?;
         p.pins.push(out);
         p.pin = out;
-        let sink = create(&receiver, 0, Fmt::Transport, true, null_mut())
+        let sink = create(&receiver, 0, Fmt::Transport, Some(link), null_mut())
             .map_err(|e| io::Error::new(e.kind(), format!("receiver input: {e}")))?;
         p.pins.push(sink);
-        let src = create(&tuner, 1, Fmt::Transport, true, sink)
+        let src = create(&tuner, 1, Fmt::Transport, Some(link), sink)
             .map_err(|e| io::Error::new(e.kind(), format!("tuner output: {e}")))?;
         p.pins.push(src);
-        let ant = create(&tuner, 0, Fmt::Antenna, false, null_mut())
+        let ant = create(&tuner, 0, Fmt::Antenna, None, null_mut())
             .map_err(|e| io::Error::new(e.kind(), format!("tuner input: {e}")))?;
         p.pins.push(ant);
         p._filters = vec![tuner, receiver];
