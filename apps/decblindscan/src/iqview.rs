@@ -113,100 +113,72 @@ impl IqView {
         }
     }
 
+    /// The I/Q view as one column `side` wide (Transponder tab, layout C):
+    /// the square plot, then the values and the controls under it.
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
         carrier: Option<&Carrier>,
         signal: Option<SignalInfo>,
+        side: f32,
     ) -> Action {
         let mut action = Action::None;
-        let Some(c) = carrier else {
-            ui.label("Tune a carrier first: double-click it in the Discover tab.");
+        ui.label(RichText::new("I/Q").color(theme::accent()));
+        let (rect, _) = ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
+        let Some(c) = carrier.filter(|_| signal.is_some_and(|s| s.locked)) else {
+            let p = ui.painter_at(rect);
+            p.rect_filled(rect, 1.0, Color32::from_rgb(10, 11, 17));
+            p.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Tune a carrier: its constellation shows here.",
+                egui::FontId::proportional(12.0),
+                Color32::from_gray(140),
+            );
             return action;
         };
-        let avail = ui.available_size();
-        let side = (avail.y - 4.0).min(avail.x - 260.0).max(200.0);
-        ui.horizontal_top(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
-            self.plot(ui, rect);
-            ui.add_space(10.0);
-            ui.vertical(|ui| {
-                ui.set_width(240.0);
-                let s = signal.unwrap_or_default();
-                ui.label(
-                    RichText::new(c.short_name())
-                        .strong()
-                        .color(theme::accent()),
-                );
-                let fec = c.fec.map_or("-", |f| f.label());
-                ui.label(format!("{} {}", c.modulation.label(), fec));
-                ui.add_space(6.0);
-                egui::Grid::new("iqvals")
-                    .num_columns(2)
-                    .spacing([14.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.label("Lock");
-                        let (t, col) = if s.locked {
-                            ("yes", theme::good())
-                        } else {
-                            ("no", theme::bad())
-                        };
-                        ui.label(RichText::new(t).color(col));
-                        ui.end_row();
-                        ui.label("SNR");
-                        ui.label(RichText::new(format!("{:.1} dB", s.snr_db)).monospace());
-                        ui.end_row();
-                        ui.label("MER");
-                        let mer = mer_db(&self.buf, c.modulation)
-                            .map_or("-".to_string(), |m| format!("{m:.1} dB"));
-                        ui.label(RichText::new(mer).monospace());
-                        ui.end_row();
-                        ui.label("Symbols");
-                        ui.label(RichText::new(self.total.to_string()).monospace());
-                        ui.end_row();
-                        ui.label("Rate");
-                        ui.label(RichText::new(format!("{:.0} /s", self.rate())).monospace());
-                        ui.end_row();
-                        ui.label("Point");
-                        let before = self.point;
-                        egui::ComboBox::from_id_salt("iqpoint")
-                            .width(80.0)
-                            .selected_text(self.point.to_string())
-                            .show_ui(ui, |ui| {
-                                for p in 0..8u8 {
-                                    ui.selectable_value(&mut self.point, p, p.to_string());
-                                }
-                            });
-                        if self.point != before {
-                            self.clear();
-                            action = Action::Point(self.point);
-                        }
-                        ui.end_row();
-                        ui.label("Persist");
-                        egui::ComboBox::from_id_salt("iqpersist")
-                            .width(80.0)
-                            .selected_text(self.persist.to_string())
-                            .show_ui(ui, |ui| {
-                                for p in PERSIST {
-                                    ui.selectable_value(&mut self.persist, p, p.to_string());
-                                }
-                            });
-                        ui.end_row();
-                    });
-                ui.add_space(6.0);
-                if ui.button("Clear").clicked() {
-                    self.clear();
-                }
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(
-                        "One symbol for each I2C read: the plot fills at 60-80 symbols a second.",
-                    )
-                    .small()
-                    .color(theme::muted()),
-                );
-            });
-        });
+        self.plot(ui, rect);
+        ui.add_space(4.0);
+        let mer = mer_db(&self.buf, c.modulation).map_or("-".to_string(), |m| format!("{m:.1} dB"));
+        ui.label(
+            RichText::new(format!(
+                "MER {mer} · {} symbols · {:.0}/s",
+                self.total,
+                self.rate()
+            ))
+            .monospace()
+            .small(),
+        );
+        ui.horizontal(|ui| {
+            ui.label("Point");
+            let before = self.point;
+            egui::ComboBox::from_id_salt("iqpoint")
+                .width(50.0)
+                .selected_text(self.point.to_string())
+                .show_ui(ui, |ui| {
+                    for p in 0..8u8 {
+                        ui.selectable_value(&mut self.point, p, p.to_string());
+                    }
+                });
+            if self.point != before {
+                self.clear();
+                action = Action::Point(self.point);
+            }
+            ui.label("Persist");
+            egui::ComboBox::from_id_salt("iqpersist")
+                .width(70.0)
+                .selected_text(self.persist.to_string())
+                .show_ui(ui, |ui| {
+                    for p in PERSIST {
+                        ui.selectable_value(&mut self.persist, p, p.to_string());
+                    }
+                });
+            if ui.button("Clear").clicked() {
+                self.clear();
+            }
+        })
+        .response
+        .on_hover_text("One symbol for each I2C read: the plot fills at 60-80 symbols a second.");
         action
     }
 

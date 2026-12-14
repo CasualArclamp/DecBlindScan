@@ -21,7 +21,6 @@ enum Tab {
     Discover,
     Transponder,
     RfScan,
-    Iq,
     Player,
     Ip,
     Log,
@@ -529,7 +528,7 @@ impl App {
         self.modcods.clear();
         self.iq.clear();
         if self.iq_after_tune {
-            self.tab = Tab::Iq;
+            self.tab = Tab::Transponder;
         }
         if self.player_after_tune {
             self.tab = Tab::Player;
@@ -798,7 +797,6 @@ impl App {
                 (Tab::Discover, format!("Discover ({n})")),
                 (Tab::Transponder, "Transponder".to_string()),
                 (Tab::RfScan, "RF Scan".to_string()),
-                (Tab::Iq, "I/Q".to_string()),
                 (Tab::Player, "Player".to_string()),
                 (Tab::Ip, "IP".to_string()),
                 (Tab::Log, format!("Log ({})", self.log.len())),
@@ -1221,8 +1219,8 @@ impl eframe::App for App {
         theme::sync(ctx);
         self.drain_events();
         self.autosave(ctx, false);
-        // Read I/Q symbols only while the I/Q tab shows a locked carrier.
-        let iq_on = self.tab == Tab::Iq && self.signal.is_some_and(|s| s.locked);
+        // Read I/Q symbols only while the Transponder tab shows a locked carrier.
+        let iq_on = self.tab == Tab::Transponder && self.signal.is_some_and(|s| s.locked);
         self.worker.set_iq(iq_on, self.iq.point);
         let ts = self.worker.ts.clone();
         self.player.tick(ctx, &ts);
@@ -1268,12 +1266,6 @@ impl eframe::App for App {
             }
             Tab::Satellite => self.satellite_tab(ui),
             Tab::RfScan => self.rf_tab(ui),
-            Tab::Iq => {
-                let c = self.tuned_carrier.clone();
-                if let iqview::Action::Point(p) = self.iq.ui(ui, c.as_ref(), self.signal) {
-                    self.worker.set_iq(true, p);
-                }
-            }
             Tab::Player => self.player.ui(ui, &ts),
             Tab::Transponder => {
                 let busy = self.scanning.is_some()
@@ -1283,7 +1275,23 @@ impl eframe::App for App {
                         crate::transponder::State::Searching
                             | crate::transponder::State::CodeSearch { .. }
                     );
-                match self.transponder.ui(ui, &mut self.settings.search, busy) {
+                let carrier = self.tuned_carrier.clone();
+                let signal = self.signal;
+                let iqv = &mut self.iq;
+                let mut point = None;
+                let act =
+                    self.transponder
+                        .ui(ui, &mut self.settings.search, busy, &mut |ui, side| {
+                            if let iqview::Action::Point(p) =
+                                iqv.ui(ui, carrier.as_ref(), signal, side)
+                            {
+                                point = Some(p);
+                            }
+                        });
+                if let Some(p) = point {
+                    self.worker.set_iq(true, p);
+                }
+                match act {
                     Some(crate::transponder::Action::Search) => self.start_search(),
                     Some(crate::transponder::Action::Stop) => self.worker.stop(),
                     Some(crate::transponder::Action::Tune(c)) => {

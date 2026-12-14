@@ -342,3 +342,11 @@ EBSpro's manual "Search Carrier" panel.
 - `theme.rs` gives each status colour in two versions: DecSAT's colours for the dark theme, darker versions for the light theme (`theme::good()`, `bad()`, `wait()`, `accent()`, `muted()`, `off()`, `fg()`, `meter_bg()`). `theme::sync` takes the theme at the start of each frame.
 - The scopes (RF scan, I/Q, video) stay dark in both themes.
 
+## I/Q in the Transponder tab (layout C, 2026-12-14)
+
+- The I/Q view moved into the Transponder tab. The separate I/Q tab is gone.
+- Layout C: the search form on the left. On the right, the I/Q square, then the result card. The square size follows the window: from 220 to 520 points.
+- Under the square: MER, the symbol count and the rate, then Point, Persist and Clear.
+- The worker reads I/Q symbols only while the Transponder tab shows a locked carrier.
+- `--iq` now opens the Transponder tab after the tune.
+

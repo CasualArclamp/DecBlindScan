@@ -101,15 +101,27 @@ pub enum Action {
 }
 
 impl Transponder {
-    pub fn ui(&mut self, ui: &mut egui::Ui, form: &mut SearchForm, busy: bool) -> Option<Action> {
+    /// Layout C: the form on the left; on the right the I/Q view (drawn by
+    /// `iq` in a column of the given width), then the result card.
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        form: &mut SearchForm,
+        busy: bool,
+        iq: &mut dyn FnMut(&mut egui::Ui, f32),
+    ) -> Option<Action> {
         let mut action = None;
-        // The form and the card in the middle of the tab.
-        const WIDTH: f32 = 300.0 + 16.0 + 320.0;
         let avail = ui.available_size();
+        // The I/Q square: what the height leaves under it for the card.
+        let side = (avail.y - 360.0)
+            .min(avail.x - 300.0 - 16.0 - 24.0)
+            .clamp(220.0, 520.0);
+        // The form and the right column in the middle of the tab.
+        let width = 300.0 + 16.0 + side;
         let top = ((avail.y - self.height) / 2.0).max(6.0);
         ui.add_space(top);
         let r = ui.horizontal_top(|ui| {
-            ui.add_space(((avail.x - WIDTH) / 2.0).max(0.0));
+            ui.add_space(((avail.x - width) / 2.0).max(0.0));
             ui.vertical(|ui| {
                 ui.set_width(300.0);
                 if let Some(a) = self.form(ui, form, busy) {
@@ -118,7 +130,9 @@ impl Transponder {
             });
             ui.add_space(16.0);
             ui.vertical(|ui| {
-                ui.set_width(320.0);
+                ui.set_width(side);
+                iq(ui, side);
+                ui.add_space(10.0);
                 if let Some(a) = self.result(ui) {
                     action = Some(a);
                 }
