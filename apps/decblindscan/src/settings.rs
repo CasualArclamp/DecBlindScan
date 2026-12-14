@@ -83,6 +83,9 @@ pub struct Settings {
     /// The Transponder tab's search form.
     #[serde(default)]
     pub search: crate::transponder::SearchForm,
+    /// The light theme (the sun/moon switch); false = dark.
+    #[serde(default)]
+    pub light: bool,
 }
 
 impl Default for Settings {
@@ -93,6 +96,7 @@ impl Default for Settings {
             device: None,
             blind_mode: BlindMode::default(),
             search: Default::default(),
+            light: false,
             window: None,
         }
     }

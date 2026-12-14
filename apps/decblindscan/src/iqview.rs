@@ -133,7 +133,11 @@ impl IqView {
             ui.vertical(|ui| {
                 ui.set_width(240.0);
                 let s = signal.unwrap_or_default();
-                ui.label(RichText::new(c.short_name()).strong().color(theme::ACCENT));
+                ui.label(
+                    RichText::new(c.short_name())
+                        .strong()
+                        .color(theme::accent()),
+                );
                 let fec = c.fec.map_or("-", |f| f.label());
                 ui.label(format!("{} {}", c.modulation.label(), fec));
                 ui.add_space(6.0);
@@ -143,9 +147,9 @@ impl IqView {
                     .show(ui, |ui| {
                         ui.label("Lock");
                         let (t, col) = if s.locked {
-                            ("yes", theme::GOOD)
+                            ("yes", theme::good())
                         } else {
-                            ("no", theme::BAD)
+                            ("no", theme::bad())
                         };
                         ui.label(RichText::new(t).color(col));
                         ui.end_row();
@@ -199,7 +203,7 @@ impl IqView {
                         "One symbol for each I2C read: the plot fills at 60-80 symbols a second.",
                     )
                     .small()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
             });
         });
@@ -220,7 +224,7 @@ impl IqView {
         // mesh has no edge smoothing, so a 1-pixel square keeps its colour.
         let ppp = ui.ctx().pixels_per_point();
         let px = 1.0 / ppp;
-        let dot = theme::ACCENT;
+        let dot = theme::accent();
         let mut mesh = egui::Mesh::default();
         for &(i, q) in &self.buf {
             let x = ((c.x + f32::from(i) * scale) * ppp).floor() / ppp;
@@ -233,7 +237,7 @@ impl IqView {
             Align2::LEFT_TOP,
             format!("{} symbols", self.buf.len()),
             FontId::monospace(10.0),
-            theme::MUTED,
+            theme::muted(),
         );
     }
 }

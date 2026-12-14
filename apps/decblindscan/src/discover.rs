@@ -101,11 +101,11 @@ fn cmp(a: &Carrier, b: &Carrier, col: Col) -> std::cmp::Ordering {
 /// SNR colour: below 6 dB red, below 10 dB amber.
 fn snr_colour(snr: f32) -> Color32 {
     if snr < 6.0 {
-        theme::BAD
+        theme::bad()
     } else if snr < 10.0 {
-        theme::WAIT
+        theme::wait()
     } else {
-        Color32::from_gray(210)
+        theme::fg()
     }
 }
 
@@ -184,7 +184,7 @@ impl Discover {
                     row.set_selected(self.selected == Some(i));
                     let auto = || "Auto".to_string();
                     let cells: [(String, Option<Color32>); 15] = [
-                        (format!("{:.3}", c.freq_mhz()), Some(theme::ACCENT)),
+                        (format!("{:.3}", c.freq_mhz()), Some(theme::accent())),
                         (c.pol.label().into(), None),
                         (format!("{}", (c.symbol_rate + 500) / 1000), None),
                         (c.fec.map_or_else(auto, |f| f.label().into()), None),
@@ -216,7 +216,7 @@ impl Discover {
                                 c.ber,
                                 c.lock_ms.map_or_else(|| "- ".into(), |t| format!("{t} ")) + "ms"
                             ),
-                            Some(theme::MUTED),
+                            Some(theme::muted()),
                         ),
                     ];
                     for (text, colour) in cells {

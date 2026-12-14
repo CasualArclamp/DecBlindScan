@@ -335,3 +335,10 @@ EBSpro's manual "Search Carrier" panel.
 - `--log` opens the Log tab at start.
 - Checked on the 5927: one range 11650-11750 V scanned as 11650-11699 and 11700-11750, with no error.
 
+## Light and dark theme (2026-12-14)
+
+- A sun/moon button at the right end of the menu bar changes between the dark and the light theme. The sun shows in the dark theme, the moon in the light theme.
+- The choice is saved in the settings (`light`).
+- `theme.rs` gives each status colour in two versions: DecSAT's colours for the dark theme, darker versions for the light theme (`theme::good()`, `bad()`, `wait()`, `accent()`, `muted()`, `off()`, `fg()`, `meter_bg()`). `theme::sync` takes the theme at the start of each frame.
+- The scopes (RF scan, I/Q, video) stay dark in both themes.
+

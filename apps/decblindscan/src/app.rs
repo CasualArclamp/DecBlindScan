@@ -177,15 +177,15 @@ fn hms(d: Duration) -> String {
 fn lamp(ui: &mut egui::Ui, on: bool, colour: Color32, label: &str) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
     ui.painter()
-        .rect_filled(rect, 1.0, if on { colour } else { theme::OFF });
-    ui.label(RichText::new(label).color(if on { colour } else { theme::MUTED }));
+        .rect_filled(rect, 1.0, if on { colour } else { theme::off() });
+    ui.label(RichText::new(label).color(if on { colour } else { theme::muted() }));
 }
 
 /// A labelled bar for level, quality and SNR.
 fn meter(ui: &mut egui::Ui, width: f32, fill: f32, colour: Color32, text: &str) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 16.0), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 1.0, Color32::from_gray(40));
+    p.rect_filled(rect, 1.0, theme::meter_bg());
     let mut bar = rect;
     bar.set_width(rect.width() * fill.clamp(0.0, 1.0));
     p.rect_filled(bar, 1.0, colour.gamma_multiply(0.55));
@@ -194,28 +194,28 @@ fn meter(ui: &mut egui::Ui, width: f32, fill: f32, colour: Color32, text: &str) 
         egui::Align2::CENTER_CENTER,
         text,
         egui::FontId::monospace(11.0),
-        Color32::WHITE,
+        theme::fg(),
     );
 }
 
 /// EBSpro's words for the lock margin.
 fn margin_word(m: f32) -> (&'static str, Color32) {
     if m < 0.0 {
-        ("No lock", theme::BAD)
+        ("No lock", theme::bad())
     } else if m < 2.0 {
-        ("Bad", theme::BAD)
+        ("Bad", theme::bad())
     } else if m < 5.0 {
-        ("Poor", theme::WAIT)
+        ("Poor", theme::wait())
     } else if m < 8.0 {
-        ("Good", theme::GOOD)
+        ("Good", theme::good())
     } else {
-        ("Excellent", theme::GOOD)
+        ("Excellent", theme::good())
     }
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, shot: Shot, start: Start) -> Self {
-        theme::apply(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx, start.settings.light);
         let ctx = cc.egui_ctx.clone();
         let tbs_present = tbs_present();
         let settings = start.settings.clone();
@@ -342,6 +342,7 @@ impl App {
         sat.lnb = self.lnb;
         sat.ranges = self.ranges.clone();
         self.settings.blind_mode = self.blind_mode;
+        self.settings.light = theme::is_light(ctx);
         self.settings.device = Some(match self.dev {
             Device::Sim => "sim".into(),
             Device::Tbs5927 => "tbs".into(),
@@ -680,6 +681,26 @@ impl App {
             ui.menu_button("Help", |ui| {
                 ui.label(format!("DecBlindScan {}", env!("CARGO_PKG_VERSION")));
             });
+            // The sun/moon switch: light or dark theme.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let light = theme::is_light(ui.ctx());
+                let (icon, tip) = if light {
+                    ("🌙", "Dark theme")
+                } else {
+                    ("☀", "Light theme")
+                };
+                if ui
+                    .add(egui::Button::new(RichText::new(icon).size(16.0)).frame(false))
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    ui.ctx().set_theme(if light {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                }
+            });
         });
         ui.horizontal(|ui| {
             ui.label("Device");
@@ -791,7 +812,7 @@ impl App {
     fn scan_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let enabled = self.ranges.iter().filter(|r| r.enabled).count();
-            ui.label(RichText::new("Blind-Scanner").color(theme::ACCENT));
+            ui.label(RichText::new("Blind-Scanner").color(theme::accent()));
             if ui
                 .link(format!("Scan Ranges ({enabled} of {})", self.ranges.len()))
                 .clicked()
@@ -851,7 +872,7 @@ impl App {
                 ui.add(
                     egui::ProgressBar::new(fraction)
                         .text(text)
-                        .fill(theme::ACCENT.gamma_multiply(0.45))
+                        .fill(theme::accent().gamma_multiply(0.45))
                         .corner_radius(1.0),
                 );
             });
@@ -918,7 +939,7 @@ impl App {
                 let (lo, hi) = self.lnb.rf_span_khz();
                 ui.label(
                     RichText::new(format!("RF {}-{} MHz", lo / 1000, hi / 1000))
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
             });
         } else {
@@ -970,7 +991,7 @@ impl App {
             }
             ui.label(
                 RichText::new("1.0: ports 1-4 (A-D) · 1.1: ports 1-16 · tone burst: A/B")
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
         });
     }
@@ -1052,7 +1073,7 @@ impl App {
     fn rf_tab(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let enabled = self.ranges.iter().filter(|r| r.enabled).count();
-            ui.label(RichText::new("RF-Scanner").color(theme::ACCENT));
+            ui.label(RichText::new("RF-Scanner").color(theme::accent()));
             if ui
                 .link(format!("Scan Ranges ({enabled} of {})", self.ranges.len()))
                 .clicked()
@@ -1119,7 +1140,7 @@ impl App {
                 ui.add(
                     egui::ProgressBar::new(fraction)
                         .text(text)
-                        .fill(theme::ACCENT.gamma_multiply(0.45))
+                        .fill(theme::accent().gamma_multiply(0.45))
                         .corner_radius(1.0),
                 );
             });
@@ -1147,7 +1168,7 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Full TS").color(theme::ACCENT));
+            ui.label(RichText::new("Full TS").color(theme::accent()));
             ui.separator();
             let s = self.signal.unwrap_or_default();
             let name = self.tuned_name.as_deref().unwrap_or("-");
@@ -1158,9 +1179,9 @@ impl App {
             };
             ui.label(format!("Transponder: {name}{rate}"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                lamp(ui, true, theme::GOOD, "Device");
-                lamp(ui, s.present, theme::GOOD, "Signal");
-                lamp(ui, s.locked, theme::GOOD, "Lock");
+                lamp(ui, true, theme::good(), "Device");
+                lamp(ui, s.present, theme::good(), "Signal");
+                lamp(ui, s.locked, theme::good(), "Lock");
                 let (word, colour) = margin_word(s.margin_db);
                 let snr_text = if s.locked {
                     format!("{:.1} dB (LM: {:.1} dB | {word})", s.snr_db, s.margin_db)
@@ -1172,14 +1193,14 @@ impl App {
                     ui,
                     90.0,
                     f32::from(s.quality_pct) / 100.0,
-                    theme::GOOD,
+                    theme::good(),
                     &format!("Q: {}%", s.quality_pct),
                 );
                 meter(
                     ui,
                     90.0,
                     f32::from(s.level_pct) / 100.0,
-                    theme::GOOD,
+                    theme::good(),
                     &format!("L: {}%", s.level_pct),
                 );
             });
@@ -1197,6 +1218,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        theme::sync(ctx);
         self.drain_events();
         self.autosave(ctx, false);
         // Read I/Q symbols only while the I/Q tab shows a locked carrier.
@@ -1217,7 +1239,7 @@ impl eframe::App for App {
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::Panel::bottom("output").show(ui, |ui| {
-            ui.label(RichText::new("Output").color(theme::ACCENT).small());
+            ui.label(RichText::new("Output").color(theme::accent()).small());
             ui.label(RichText::new(&self.output).monospace());
         });
         // Layout A: the MODCODs of the tuned carrier, on every tab.
@@ -1227,7 +1249,7 @@ impl eframe::App for App {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if let Some(c) = self.tuned_carrier.clone() {
-                        ui.label(RichText::new("Carrier").color(theme::ACCENT));
+                        ui.label(RichText::new("Carrier").color(theme::accent()));
                         if let Some(isi) = self.modcods.info(ui, &c, self.signal.as_ref()) {
                             self.worker.send(Job::Isi(isi));
                         }

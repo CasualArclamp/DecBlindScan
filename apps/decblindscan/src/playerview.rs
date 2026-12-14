@@ -168,10 +168,10 @@ impl PlayerView {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, sh: &TsShared) {
         if let Some(e) = sh.error.lock().unwrap().clone() {
-            ui.colored_label(theme::BAD, format!("Transport stream: {e}"));
+            ui.colored_label(theme::bad(), format!("Transport stream: {e}"));
         } else if !sh.running.load(Ordering::Relaxed) {
             ui.colored_label(
-                theme::MUTED,
+                theme::muted(),
                 "No transport stream. Tune a carrier in the Discover tab (double-click a row).",
             );
         }
@@ -196,7 +196,7 @@ impl PlayerView {
     }
 
     fn side(&mut self, ui: &mut egui::Ui, sh: &TsShared) {
-        ui.label(RichText::new("Services").color(theme::ACCENT));
+        ui.label(RichText::new("Services").color(theme::accent()));
         let mut pick = None;
         egui::ScrollArea::vertical()
             .id_salt("services")
@@ -204,7 +204,7 @@ impl PlayerView {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 if self.report.programmes.is_empty() {
-                    ui.colored_label(theme::MUTED, "waiting for the PAT");
+                    ui.colored_label(theme::muted(), "waiting for the PAT");
                 }
                 for p in &self.report.programmes {
                     let on = self.programme == Some(p.number);
@@ -244,7 +244,7 @@ impl PlayerView {
             .cloned();
         if let Some(p) = &current {
             if let Some(prov) = &p.provider {
-                ui.label(RichText::new(prov).small().color(theme::MUTED));
+                ui.label(RichText::new(prov).small().color(theme::muted()));
             }
             let audios: Vec<_> = p.streams.iter().filter(|e| e.is_audio()).collect();
             if !audios.is_empty() {
@@ -292,12 +292,12 @@ impl PlayerView {
             }
         });
         if let Some(e) = &self.error {
-            ui.colored_label(theme::BAD, e);
+            ui.colored_label(theme::bad(), e);
         }
         if let Some(pl) = &self.player {
             let s = pl.status();
             let small = |ui: &mut egui::Ui, t: String| {
-                ui.label(RichText::new(t).small().monospace().color(theme::MUTED));
+                ui.label(RichText::new(t).small().monospace().color(theme::muted()));
             };
             small(
                 ui,
@@ -348,7 +348,7 @@ impl PlayerView {
                     egui::Align2::CENTER_CENTER,
                     text,
                     egui::FontId::proportional(14.0),
-                    theme::MUTED,
+                    theme::muted(),
                 );
             }
         }
@@ -357,7 +357,7 @@ impl PlayerView {
     fn pid_table(&mut self, ui: &mut egui::Ui, sh: &TsShared) {
         let total = self.report.rate_bps.max(1.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("PIDs").color(theme::ACCENT));
+            ui.label(RichText::new("PIDs").color(theme::accent()));
             ui.label(
                 RichText::new(format!(
                     "{:.3} Mbit/s · {} packets{}",
@@ -369,7 +369,7 @@ impl PlayerView {
                         .unwrap_or_default()
                 ))
                 .monospace()
-                .color(theme::MUTED),
+                .color(theme::muted()),
             );
             if ui
                 .small_button("Reset")
@@ -406,7 +406,7 @@ impl PlayerView {
                     "Scrambled",
                 ] {
                     h.col(|ui| {
-                        ui.label(RichText::new(t).small().color(theme::MUTED));
+                        ui.label(RichText::new(t).small().color(theme::muted()));
                     });
                 }
             })
@@ -425,19 +425,19 @@ impl PlayerView {
                         let (rect, _) = ui
                             .allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
                         let frac = (r.stats.rate_bps / total).clamp(0.0, 1.0) as f32;
-                        ui.painter().rect_filled(rect, 0.0, theme::OFF);
+                        ui.painter().rect_filled(rect, 0.0, theme::off());
                         let mut bar = rect;
                         bar.set_width((rect.width() * frac).max(1.0));
-                        ui.painter().rect_filled(bar, 0.0, theme::ACCENT);
+                        ui.painter().rect_filled(bar, 0.0, theme::accent());
                     });
                     let cc = r.stats.cc_errors;
-                    row.col(|ui| mono(ui, cc.to_string(), if cc > 0 { theme::WAIT } else { fg }));
+                    row.col(|ui| mono(ui, cc.to_string(), if cc > 0 { theme::wait() } else { fg }));
                     let scr = r.stats.scrambled_now;
                     row.col(|ui| {
                         mono(
                             ui,
                             if scr { "yes" } else { "" }.into(),
-                            if scr { theme::BAD } else { fg },
+                            if scr { theme::bad() } else { fg },
                         )
                     });
                 });
@@ -446,11 +446,7 @@ impl PlayerView {
 }
 
 fn ui_fg(null: bool) -> Color32 {
-    if null {
-        theme::MUTED
-    } else {
-        Color32::from_gray(220)
-    }
+    if null { theme::muted() } else { theme::fg() }
 }
 
 /// ffmpeg's stream line without its codec tag: "Video: h264 (High), yuv420p…".

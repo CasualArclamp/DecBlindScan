@@ -176,7 +176,7 @@ impl Transponder {
             .corner_radius(2.0)
             .show(ui, |ui| {
                 ui.set_width(286.0);
-                ui.label(RichText::new("Advanced").color(theme::BAD));
+                ui.label(RichText::new("Advanced").color(theme::bad()));
                 egui::Grid::new("search_adv")
                     .num_columns(2)
                     .spacing([12.0, 8.0])
@@ -277,22 +277,22 @@ impl Transponder {
             carrier: c, code, ..
         } = &self.state
         else {
-            ui.label(RichText::new("Result").color(theme::ACCENT));
+            ui.label(RichText::new("Result").color(theme::accent()));
             ui.colored_label(
-                theme::MUTED,
+                theme::muted(),
                 "Set the frequency, then click Search carrier.",
             );
             return None;
         };
         let mut action = None;
-        ui.label(RichText::new("Found").color(theme::ACCENT));
+        ui.label(RichText::new("Found").color(theme::accent()));
         egui::Grid::new("search_result")
             .num_columns(2)
             .spacing([12.0, 4.0])
             .show(ui, |ui| {
                 let mut row = |k: &str, v: String| {
-                    ui.colored_label(theme::MUTED, k);
-                    ui.label(RichText::new(v).monospace().color(theme::GOOD));
+                    ui.colored_label(theme::muted(), k);
+                    ui.label(RichText::new(v).monospace().color(theme::good()));
                     ui.end_row();
                 };
                 row("Frequency", format!("{:.3} MHz", c.freq_mhz()));

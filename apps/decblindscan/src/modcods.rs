@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use dbs_core::{Carrier, SignalInfo, Standard, dvbs2};
-use eframe::egui::{self, Color32, RichText, Sense, vec2};
+use eframe::egui::{self, RichText, Sense, vec2};
 
 use crate::theme;
 
@@ -137,8 +137,8 @@ impl Modcods {
             .spacing([10.0, 3.0])
             .show(ui, |ui| {
                 for (k, v) in rows {
-                    ui.label(RichText::new(k).color(theme::MUTED));
-                    ui.label(RichText::new(v).monospace().color(theme::GOOD));
+                    ui.label(RichText::new(k).color(theme::muted()));
+                    ui.label(RichText::new(v).monospace().color(theme::good()));
                     ui.end_row();
                 }
             });
@@ -151,7 +151,7 @@ impl Modcods {
         let counter = self.isis.len() > 32;
         if s2 && mis && counter {
             ui.add_space(4.0);
-            ui.label(RichText::new("MIS: ISI byte counts frames").color(theme::MUTED))
+            ui.label(RichText::new("MIS: ISI byte counts frames").color(theme::muted()))
                 .on_hover_text(
                     "This carrier puts a frame counter in MATYPE-2 (more than 32 values \
                      seen), so the stream count is not known and the filter is off.",
@@ -159,7 +159,7 @@ impl Modcods {
         } else if s2 && mis {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("MIS ({})", self.isis.len())).color(theme::MUTED));
+                ui.label(RichText::new(format!("MIS ({})", self.isis.len())).color(theme::muted()));
                 let text = self.isi.map_or("all".into(), |i| i.to_string());
                 egui::ComboBox::from_id_salt("isi")
                     .selected_text(text)
@@ -188,16 +188,16 @@ impl Modcods {
     }
 
     pub fn ui(&self, ui: &mut egui::Ui, carrier: Option<&str>) {
-        ui.label(RichText::new("MODCODs").color(theme::ACCENT));
+        ui.label(RichText::new("MODCODs").color(theme::accent()));
         if let Some(c) = carrier {
-            ui.label(RichText::new(c).monospace().color(theme::MUTED).small());
+            ui.label(RichText::new(c).monospace().color(theme::muted()).small());
         }
         ui.add_space(4.0);
         let total: f64 = self.counts[1..].iter().sum();
         if total < 1.0 {
             ui.label(
                 RichText::new("Tune a DVB-S2 carrier: the frame MODCODs show here.")
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
             return;
         }
@@ -206,9 +206,9 @@ impl Modcods {
             .num_columns(3)
             .spacing([8.0, 3.0])
             .show(ui, |ui| {
-                ui.label(mono("MODCOD".into()).color(theme::MUTED));
-                ui.label(mono("share".into()).color(theme::MUTED));
-                ui.label(mono("margin".into()).color(theme::MUTED));
+                ui.label(mono("MODCOD".into()).color(theme::muted()));
+                ui.label(mono("share".into()).color(theme::muted()));
+                ui.label(mono("margin".into()).color(theme::muted()));
                 ui.end_row();
                 for m in 1..=28u8 {
                     let share = self.counts[usize::from(m)] / total;
@@ -222,9 +222,9 @@ impl Modcods {
                     let name = format!("{} {}", md.label(), fec.label());
                     let mut t = mono(format!("{name:<11}"));
                     t = if now {
-                        t.color(theme::ACCENT).strong()
+                        t.color(theme::accent()).strong()
                     } else {
-                        t.color(Color32::from_gray(220))
+                        t.color(theme::fg())
                     };
                     ui.label(t);
                     bar(ui, share as f32, now);
@@ -235,16 +235,16 @@ impl Modcods {
                     match margin {
                         Some(v) => {
                             let c = if v >= 3.0 {
-                                theme::GOOD
+                                theme::good()
                             } else if v >= 0.0 {
-                                theme::WAIT
+                                theme::wait()
                             } else {
-                                theme::BAD
+                                theme::bad()
                             };
                             ui.label(mono(format!("{v:+5.1} dB")).color(c));
                         }
                         None => {
-                            ui.label(mono("    –".into()).color(theme::MUTED));
+                            ui.label(mono("    –".into()).color(theme::muted()));
                         }
                     }
                     ui.end_row();
@@ -256,7 +256,7 @@ impl Modcods {
             ui.label(
                 RichText::new(format!("dummy frames {:.0} %", dummy * 100.0))
                     .monospace()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
         }
     }
@@ -265,13 +265,9 @@ impl Modcods {
 fn bar(ui: &mut egui::Ui, share: f32, now: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(70.0, 12.0), Sense::hover());
     ui.painter()
-        .rect_filled(rect.shrink2(vec2(0.0, 2.5)), 0.0, theme::OFF);
+        .rect_filled(rect.shrink2(vec2(0.0, 2.5)), 0.0, theme::off());
     let mut b = rect.shrink2(vec2(0.0, 2.5));
     b.set_width((rect.width() * share.clamp(0.0, 1.0)).max(1.0));
-    let c = if now {
-        theme::ACCENT
-    } else {
-        Color32::from_gray(120)
-    };
+    let c = if now { theme::accent() } else { theme::muted() };
     ui.painter().rect_filled(b, 0.0, c);
 }

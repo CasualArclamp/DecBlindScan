@@ -39,10 +39,8 @@ fn small(ui: &mut egui::Ui, t: impl Into<String>, c: Color32) {
 }
 
 fn heading(ui: &mut egui::Ui, t: &str) {
-    ui.label(RichText::new(t).color(theme::ACCENT));
+    ui.label(RichText::new(t).color(theme::accent()));
 }
-
-const FG: Color32 = Color32::from_gray(220);
 
 impl IpView {
     pub fn ui(&mut self, ui: &mut egui::Ui, sh: &TsShared) {
@@ -56,10 +54,10 @@ impl IpView {
         }
         if !sh.running.load(Ordering::Relaxed) || !sh.generic.load(Ordering::Relaxed) {
             if let Some(e) = sh.error.lock().unwrap().clone() {
-                ui.colored_label(theme::BAD, format!("Stream: {e}"));
+                ui.colored_label(theme::bad(), format!("Stream: {e}"));
             }
             ui.colored_label(
-                theme::MUTED,
+                theme::muted(),
                 "No generic stream. Tune a GSE carrier (MATYPE generic) in the Discover tab; \
                  TS carriers play in the Player tab.",
             );
@@ -101,14 +99,14 @@ impl IpView {
                     self.bps / 1e6,
                     ip.stats.flow_count()
                 ),
-                FG,
+                theme::fg(),
             );
             ui.separator();
             if ip.wireshark_on() {
                 if ui.button("Stop Wireshark feed").clicked() {
                     ip.stop_wireshark();
                 }
-                small(ui, "Wireshark: live", theme::GOOD);
+                small(ui, "Wireshark: live", theme::good());
             } else if ui
                 .button("Wireshark")
                 .on_hover_text("Start Wireshark with a live feed of the IP packets")
@@ -121,13 +119,13 @@ impl IpView {
                     ip.stop_record();
                 }
                 let p = ip.record_path.clone().unwrap_or_default();
-                small(ui, p, theme::WAIT);
+                small(ui, p, theme::wait());
             } else if ui.button("Record pcap").clicked() {
                 ip.start_record(&record_path());
             }
         });
         if let Some(e) = ip.error.clone() {
-            ui.colored_label(theme::BAD, e);
+            ui.colored_label(theme::bad(), e);
         }
         ui.separator();
 
@@ -150,15 +148,15 @@ impl IpView {
             .column(Column::remainder().at_least(100.0))
             .header(18.0, |mut h| {
                 for t in ["ISI", "frames", "frames/s", ""] {
-                    h.col(|ui| small(ui, t, theme::MUTED));
+                    h.col(|ui| small(ui, t, theme::muted()));
                 }
             })
             .body(|body| {
                 body.rows(16.0, rows.len(), |mut row| {
                     let (isi, n, fps) = rows[row.index()];
-                    row.col(|ui| small(ui, isi.to_string(), FG));
-                    row.col(|ui| small(ui, n.to_string(), FG));
-                    row.col(|ui| small(ui, format!("{fps:.1}"), FG));
+                    row.col(|ui| small(ui, isi.to_string(), theme::fg()));
+                    row.col(|ui| small(ui, n.to_string(), theme::fg()));
+                    row.col(|ui| small(ui, format!("{fps:.1}"), theme::fg()));
                     row.col(|ui| bar(ui, fps / total));
                 });
             });
@@ -187,7 +185,7 @@ impl IpView {
                             f.packets,
                             f.bytes as f64 / 1e6
                         ),
-                        FG,
+                        theme::fg(),
                     );
                 }
             });
@@ -195,7 +193,7 @@ impl IpView {
             panel(ui, "dns", w, h, |ui| {
                 heading(ui, &format!("DNS · {} names", dns.names_total));
                 if dns.names.is_empty() {
-                    small(ui, "no DNS seen yet", theme::MUTED);
+                    small(ui, "no DNS seen yet", theme::muted());
                 }
                 for n in &dns.names {
                     let ans = if n.answers.is_empty() {
@@ -206,7 +204,7 @@ impl IpView {
                     small(
                         ui,
                         format!("{} {}{ans}", decsat_ip::dns::type_name(n.qtype), n.name),
-                        FG,
+                        theme::fg(),
                     );
                 }
             });
@@ -214,20 +212,20 @@ impl IpView {
             panel(ui, "sipsap", w, h, |ui| {
                 heading(ui, &format!("SIP · {} calls", sip.len()));
                 if sip.is_empty() {
-                    small(ui, "no SIP seen yet", theme::MUTED);
+                    small(ui, "no SIP seen yet", theme::muted());
                 }
                 for c in &sip {
-                    small(ui, format!("{} → {}", c.from, c.to), FG);
+                    small(ui, format!("{} → {}", c.from, c.to), theme::fg());
                     small(
                         ui,
                         format!("   {} ({} msgs) {} → {}", c.state, c.messages, c.src, c.dst),
-                        theme::MUTED,
+                        theme::muted(),
                     );
                 }
                 ui.add_space(8.0);
                 heading(ui, &format!("SAP sessions · {}", sap.len()));
                 if sap.is_empty() {
-                    small(ui, "no SAP seen yet", theme::MUTED);
+                    small(ui, "no SAP seen yet", theme::muted());
                 }
                 for s in &sap {
                     let at = match (s.group, s.port) {
@@ -235,7 +233,7 @@ impl IpView {
                         (Some(g), None) => g.to_string(),
                         _ => String::new(),
                     };
-                    small(ui, s.name.clone(), FG);
+                    small(ui, s.name.clone(), theme::fg());
                     small(
                         ui,
                         format!(
@@ -244,7 +242,7 @@ impl IpView {
                             s.count,
                             now - s.last
                         ),
-                        theme::MUTED,
+                        theme::muted(),
                     );
                 }
             });
@@ -265,10 +263,10 @@ fn panel(ui: &mut egui::Ui, id: &str, w: f32, h: f32, add: impl FnOnce(&mut egui
 
 fn bar(ui: &mut egui::Ui, frac: f64) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, theme::OFF);
+    ui.painter().rect_filled(rect, 0.0, theme::off());
     let mut b = rect;
     b.set_width((rect.width() * frac.clamp(0.0, 1.0) as f32).max(1.0));
-    ui.painter().rect_filled(b, 0.0, theme::ACCENT);
+    ui.painter().rect_filled(b, 0.0, theme::accent());
 }
 
 /// Documents\DecBlindScan\ip_<unix time>.pcap

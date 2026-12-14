@@ -34,10 +34,10 @@ impl Default for RfScan {
 
 pub fn pol_colour(p: Pol) -> Color32 {
     match p {
-        Pol::V => theme::ACCENT,
-        Pol::H => theme::WAIT,
-        Pol::L => theme::GOOD,
-        Pol::R => theme::BAD,
+        Pol::V => theme::accent(),
+        Pol::H => theme::wait(),
+        Pol::L => theme::good(),
+        Pol::R => theme::bad(),
     }
 }
 
@@ -133,7 +133,7 @@ impl RfScan {
             Align2::LEFT_TOP,
             "level",
             font.clone(),
-            theme::MUTED,
+            theme::muted(),
         );
 
         // Discover carriers as bands.
