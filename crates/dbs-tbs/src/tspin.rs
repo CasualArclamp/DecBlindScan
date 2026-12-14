@@ -9,6 +9,8 @@ use std::ffi::c_void;
 use std::io;
 use std::ptr::{null, null_mut};
 
+use std::collections::VecDeque;
+
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, HANDLE, WAIT_TIMEOUT};
 use windows_sys::Win32::System::IO::{
     CancelIoEx, DeviceIoControl, GetOverlappedResultEx, OVERLAPPED,
@@ -85,6 +87,19 @@ struct Connect {
     avg_time: i64,
 }
 
+/// Reads queued in the driver at one time. With one read, the driver drops
+/// the data that comes while no buffer is queued: the pin gave only 9 to
+/// 12 Mbit/s of a 23 Mbit/s generic stream (2026-12-14).
+const QUEUE: usize = 16;
+
+/// One queued read: its header, buffer and OVERLAPPED stay at one address
+/// while the driver holds them (they are boxed).
+struct Slot {
+    hdr: StreamHeader,
+    ov: OVERLAPPED,
+    buf: Vec<u8>,
+}
+
 /// KSSTREAM_HEADER (x64: 56 bytes).
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -115,6 +130,8 @@ pub struct TsPin {
     /// Every pin handle, downstream first.
     pins: Vec<HANDLE>,
     _filters: Vec<KsFilter>,
+    /// The queued reads, oldest first.
+    queue: VecDeque<Box<Slot>>,
 }
 
 unsafe impl Send for TsPin {}
@@ -235,6 +252,7 @@ impl TsPin {
             pin: null_mut(),
             pins: Vec::new(),
             _filters: Vec::new(),
+            queue: VecDeque::new(),
         };
         let link = pin_medium(&tuner, 1)
             .map_err(|e| io::Error::new(e.kind(), format!("tuner output medium: {e}")))?;
@@ -257,6 +275,17 @@ impl TsPin {
                 set_state(h, state)
                     .map_err(|e| io::Error::new(e.kind(), format!("pin {k} state {state}: {e}")))?;
             }
+        }
+        for _ in 0..QUEUE {
+            let mut slot = Box::new(Slot {
+                hdr: unsafe { std::mem::zeroed() },
+                ov: unsafe { std::mem::zeroed() },
+                buf: vec![0; BUF],
+            });
+            slot.ov.hEvent = unsafe { CreateEventW(null(), 1, 0, null()) };
+            p.submit(&mut slot)
+                .map_err(|e| io::Error::new(e.kind(), format!("queue a read: {e}")))?;
+            p.queue.push_back(slot);
         }
         Ok(p)
     }
@@ -285,10 +314,12 @@ fn set_state(pin: HANDLE, state: u32) -> io::Result<()> {
 impl TsPin {
     /// Read one buffer of the stream into `out` (cleared first). Waits up to
     /// `timeout_ms`; returns the bytes read (0 on a timeout).
-    pub fn read(&self, out: &mut Vec<u8>, timeout_ms: u32) -> io::Result<usize> {
-        out.clear();
-        out.resize(BUF, 0);
-        let mut h = StreamHeader {
+    /// Give a read to the driver.
+    fn submit(&self, slot: &mut Slot) -> io::Result<()> {
+        // The driver gives back some buffers as full when it wrote nothing
+        // in them: clear each buffer, so old data does not come again.
+        slot.buf.fill(0);
+        slot.hdr = StreamHeader {
             size: size_of::<StreamHeader>() as u32,
             type_flags: 0,
             pt_time: 0,
@@ -297,42 +328,71 @@ impl TsPin {
             duration: 0,
             frame_extent: BUF as u32,
             data_used: 0,
-            data: out.as_mut_ptr().cast(),
+            data: slot.buf.as_mut_ptr().cast(),
             options: 0,
             reserved: 0,
         };
-        let n = size_of::<StreamHeader>();
-        match io(
-            self.pin,
-            IOCTL_KS_READ_STREAM,
-            null_mut(),
-            0,
-            (&raw mut h).cast(),
-            n,
-            timeout_ms,
-        ) {
-            Ok(got) => {
-                if std::env::var("TS_DEBUG").is_ok() {
-                    eprintln!(
-                        "got {got} size {} used {} extent {} opt {:#x} tsf {:#x} nz {}",
-                        h.size,
-                        h.data_used,
-                        h.frame_extent,
-                        h.options,
-                        h.type_flags,
-                        out.iter().filter(|&&b| b != 0).count()
-                    );
-                }
-                let used = (h.data_used as usize).min(BUF);
-                out.truncate(used);
-                Ok(used)
+        let event = slot.ov.hEvent;
+        slot.ov = unsafe { std::mem::zeroed() };
+        slot.ov.hEvent = event;
+        let ok = unsafe {
+            DeviceIoControl(
+                self.pin,
+                IOCTL_KS_READ_STREAM,
+                null_mut(),
+                0,
+                (&raw mut slot.hdr).cast(),
+                size_of::<StreamHeader>() as u32,
+                null_mut(),
+                &mut slot.ov,
+            )
+        };
+        if ok == 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+                return Err(e);
             }
-            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
-                out.clear();
-                Ok(0)
-            }
-            Err(e) => Err(e),
         }
+        Ok(())
+    }
+
+    /// The next buffer of the stream, in order. 0 bytes when no data came
+    /// in `timeout_ms` (the read stays queued).
+    pub fn read(&mut self, out: &mut Vec<u8>, timeout_ms: u32) -> io::Result<usize> {
+        out.clear();
+        let Some(mut slot) = self.queue.pop_front() else {
+            return Err(io::Error::other("no queued read"));
+        };
+        let mut got = 0u32;
+        if unsafe { GetOverlappedResultEx(self.pin, &slot.ov, &mut got, timeout_ms, 0) } == 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() == Some(WAIT_TIMEOUT as i32) {
+                self.queue.push_front(slot);
+                return Ok(0);
+            }
+            // A failed read: give it to the driver again.
+            let r = self.submit(&mut slot);
+            self.queue.push_back(slot);
+            r?;
+            return Err(e);
+        }
+        if std::env::var("TS_DEBUG").is_ok() {
+            let nz = slot
+                .buf
+                .chunks(188)
+                .filter(|c| c.iter().any(|&b| b != 0))
+                .count();
+            eprintln!(
+                "got {got} used {} opt {:#x} tsf {:#x} pt {} real {nz}/512",
+                slot.hdr.data_used, slot.hdr.options, slot.hdr.type_flags, slot.hdr.pt_time
+            );
+        }
+        let used = (slot.hdr.data_used as usize).min(BUF);
+        out.extend_from_slice(&slot.buf[..used]);
+        let r = self.submit(&mut slot);
+        self.queue.push_back(slot);
+        r?;
+        Ok(used)
     }
 }
 
@@ -404,6 +464,16 @@ impl dbs_core::TsReader for Stream {
 
 impl Drop for TsPin {
     fn drop(&mut self) {
+        // Take the queued reads back before the buffers go.
+        unsafe { CancelIoEx(self.pin, null()) };
+        for slot in &self.queue {
+            let mut got = 0u32;
+            unsafe {
+                GetOverlappedResultEx(self.pin, &slot.ov, &mut got, u32::MAX, 0);
+                CloseHandle(slot.ov.hEvent);
+            }
+        }
+        self.queue.clear();
         for &h in self.pins.iter().rev() {
             let _ = set_state(h, 0);
         }

@@ -43,7 +43,10 @@ fn main() {
             );
             let old = fe.peek(k).unwrap();
             fe.poke(k, v).unwrap();
-            eprintln!("{k:04X}: {old:02X} -> {v:02X}");
+            eprintln!(
+                "{k:04X}: {old:02X} -> {v:02X} (reads {:02X})",
+                fe.peek(k).unwrap_or(0xEE)
+            );
         }
     }
     let raw = std::env::var("TS_RAW").is_ok();
@@ -56,7 +59,7 @@ fn main() {
     let tuner = KsFilter::open(&find(ks::KSCATEGORY_BDA_NETWORK_TUNER)).expect("tuner filter");
     let recv =
         KsFilter::open(&find(ks::KSCATEGORY_BDA_RECEIVER_COMPONENT)).expect("receiver filter");
-    let pin = match TsPin::open(tuner, recv) {
+    let mut pin = match TsPin::open(tuner, recv) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("pins: {e}");
@@ -64,6 +67,18 @@ fn main() {
         }
     };
     eprintln!("pin running");
+    // TS_REGS_AFTER: demod writes after the pins run (the driver writes
+    // some TS output registers when the stream starts).
+    if let Ok(list) = std::env::var("TS_REGS_AFTER") {
+        for kv in list.split(',').filter(|x| !x.is_empty()) {
+            let (k, v) = kv.split_once('=').expect("REG=VAL");
+            let (k, v) = (
+                u16::from_str_radix(k, 16).unwrap(),
+                u8::from_str_radix(v, 16).unwrap(),
+            );
+            fe.poke(k, v).unwrap();
+        }
+    }
     let t0 = std::time::Instant::now();
     let (mut bytes, mut bufs) = (0usize, 0usize);
     let mut pids: BTreeMap<u16, usize> = BTreeMap::new();
@@ -71,7 +86,25 @@ fn main() {
     let mut al = dbs_core::ts::TsAligner::default();
     let mut cc = dbs_core::ts::CcCheck::default();
     let mut packets = 0usize;
+    // TS_DUMP=1: the TS output registers, once a second, while it runs.
+    let dump = std::env::var("TS_DUMP").is_ok();
+    let mut next_dump = 0.0f32;
     while t0.elapsed().as_secs_f32() < secs {
+        if dump && t0.elapsed().as_secs_f32() >= next_dump {
+            next_dump += 1.0;
+            let regs = [
+                0xF350u16, 0xF351, 0xF360, 0xF370, 0xF371, 0xF373, 0xF374, 0xF380, 0xF381,
+            ];
+            let v: Vec<String> = regs
+                .iter()
+                .map(|&r| format!("{r:04X}={:02X}", fe.peek(r).unwrap_or(0xEE)))
+                .collect();
+            eprintln!(
+                "{:.1} s: {} | {bytes} bytes",
+                t0.elapsed().as_secs_f32(),
+                v.join(" ")
+            );
+        }
         match pin.read(&mut buf, 1000) {
             Ok(0) => eprintln!("{:.1} s: no data", t0.elapsed().as_secs_f32()),
             Ok(n) => {

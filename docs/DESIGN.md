@@ -283,7 +283,23 @@ Limits and guesses:
 - The TBS driver links the tuner output pin and the receiver input pin with a medium (`KSPROPERTY_PIN_MEDIUMS`). Its id changes when the driver loads the box again: `0x8C803EA0` on 2026-12-12, `0xF8802390` on 2026-12-14.
 - A stored id made every stream start fail with error 1169 (ERROR_NO_MATCH). `TsPin::open` now reads the medium of tuner pin 1 at each start.
 - `examples/pin_count.rs` shows the pin instance counts and the mediums (read-only).
-- Open: the generic (GSE) output gives only 9 to 12 Mbit/s. On 12406.9 V (about 23 Mbit/s) the decoder found 183 frames in 8 s, but about 1470 frames come each second. The TS clock registers of the generic set are the first suspect.
+
+## Generic stream rate (fix, 2026-12-14)
+
+After the driver loaded the box again, a generic stream gave only about 0.8 Mbit/s of real data, mostly filler frames of ISI 0. The cause and the fix:
+
+- `TSSTATEM` (`0xF370`) bit 0 is `TSOUT_NOSYNC`: the TS output does not wait for sync bytes. A generic stream has no sync bytes.
+- After a lock the register is `0xFA`, with the bit clear. In yesterday's working dump (after EBSpro) it was `0xF1`, with the bit set. The bit stays until the next driver load, so our captures worked yesterday.
+- `open_ts` now sets the bit for a generic stream and clears it for a TS carrier.
+- Result on 12406.9 V (ACM, 49 MS/s): 12,800 frames in 6 s (12,678 unique, 363 filler), about 86 Mbit/s of BBFRAMEs. The ACM carrier also sends 8PSK and 16APSK frames, so the rate is more than the QPSK 1/4 rate of 23.5 Mbit/s. The IP tab shows about 1,500 frames/s and 2,250 IP packets/s.
+
+Facts found on the way:
+
+- The driver gives back some read buffers as full (`DataUsed` = the whole buffer) but writes nothing in them. `TsPin` now clears each buffer before it queues it again, so old data does not come twice.
+- `TsPin` keeps 16 reads queued in the driver. This did not change the rate, but it keeps the stream safe at high rates.
+- `TSDLYSET` (`0xF392`-`0xF394`) is read-only: a measured value, not a setting. `RAW_OUT` writes to it have no effect.
+- The automatic MODCOD filter (`MODCODLST1`) and the TS clock speed (`TSCFGM`, `TSSPEED`) did not change the rate.
+- `ts_probe` has `TS_DUMP` (TS registers each second), `TS_REGS_AFTER` (writes after the pins run) and `TS_DEBUG` (real packets in each buffer).
 
 ## Transponder tab (layout A, 2026-12-14)
 

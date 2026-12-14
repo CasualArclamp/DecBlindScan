@@ -193,6 +193,13 @@ const RAW_OUT: &[(u16, u8)] = &[
     (0xF393, 0x78), // TSDLYSET1
     (0xF394, 0xC0), // TSDLYSET0
 ];
+/// P2_TSSTATEM. Bit 0 is `TSOUT_NOSYNC`: the TS output does not wait for
+/// sync bytes. A generic stream has none: without the bit, only about
+/// 0.8 Mbit/s of mostly filler frames came out of a 49 MS/s ACM carrier,
+/// with the bit about 86 Mbit/s of whole frames (2026-12-14). The bit
+/// stays set until it is cleared, so a TS carrier clears it.
+const TSSTATEM: u16 = 0xF370;
+
 /// MATSTR1: the current MATYPE1 (bits 7:6 = TS/GS; 3 = transport stream).
 const MATSTR1: u16 = 0xF360;
 
@@ -1014,6 +1021,11 @@ impl Frontend for Tbs5927 {
         self.lnb_state = None;
         for &(reg, v) in if generic { RAW_OUT } else { TS_OUT } {
             self.w(reg, v).map_err(err)?;
+        }
+        let st = self.r(TSSTATEM).map_err(err)?;
+        let want = if generic { st | 0x01 } else { st & !0x01 };
+        if want != st {
+            self.w(TSSTATEM, want).map_err(err)?;
         }
         let pin = crate::tspin::TsPin::open(tuner, recv).map_err(|e| format!("TS pins: {e}"))?;
         Ok(Box::new(crate::tspin::Stream { pin, generic }))
