@@ -336,6 +336,11 @@ impl Frontend for SimFrontend {
         "Simulated tuner (no hardware)".into()
     }
 
+    /// The simulated sky has no scrambled carriers: accept any setting.
+    fn set_pls(&mut self, _pls: Option<crate::PlScrambling>) -> Result<(), String> {
+        Ok(())
+    }
+
     fn open_ts(&mut self) -> Result<Box<dyn TsReader>, String> {
         if self.tuned.is_none() {
             return Err("no carrier is tuned".into());

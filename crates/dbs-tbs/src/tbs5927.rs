@@ -967,6 +967,23 @@ impl Frontend for Tbs5927 {
 
     /// PDELCTRL1 `FILTER_EN` with `ISIENTRY` and `ISIBITENA` = 0xFF: only
     /// frames of this ISI pass to the output.
+    /// PLROOT2 (mode in bits 3:2: 0 root, 1 Gold; code bits 17:16),
+    /// PLROOT1 and PLROOT0. The demod keeps them over tunes and scans.
+    fn set_pls(&mut self, pls: Option<dbs_core::PlScrambling>) -> Result<(), String> {
+        let (mode, code) = match pls {
+            None => (0u32, 1u32),
+            Some(dbs_core::PlScrambling::Root(c)) => (0, c),
+            Some(dbs_core::PlScrambling::Gold(c)) => (1, c),
+        };
+        if code >= 1 << 18 {
+            return Err(format!("PL scrambling code {code} is over 18 bits"));
+        }
+        self.w(0xF2AC, ((mode << 2) | (code >> 16)) as u8)
+            .map_err(err)?;
+        self.w(0xF2AD, (code >> 8) as u8).map_err(err)?;
+        self.w(0xF2AE, code as u8).map_err(err)
+    }
+
     fn set_isi(&mut self, isi: Option<u8>) -> Result<(), String> {
         match isi {
             Some(i) => {

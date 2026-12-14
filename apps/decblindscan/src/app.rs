@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use dbs_core::{BlindMode, Frontend, Lnb, Pol, ScanRange, SignalInfo};
+use dbs_core::{BlindMode, Carrier, Frontend, Lnb, Pol, ScanRange, SignalInfo};
 use eframe::egui::{self, Color32, RichText};
 
 use crate::discover::{self, Discover};
@@ -19,6 +19,7 @@ use crate::worker::{Event, Job, Worker};
 enum Tab {
     Satellite,
     Discover,
+    Transponder,
     RfScan,
     Iq,
     Player,
@@ -49,6 +50,10 @@ pub struct Start {
     pub diseqc: dbs_core::Diseqc,
     /// Show the Satellite tab at start (`--satellite`).
     pub satellite_tab: bool,
+    /// Show the Transponder tab (`--transponder`); `--search` starts a
+    /// search with the saved form.
+    pub transponder: bool,
+    pub search: bool,
     /// The row (sorted by frequency) that `--tune` tunes.
     pub tune_index: usize,
     /// The settings file as loaded, and an error from the load.
@@ -114,6 +119,7 @@ pub struct App {
     rf: RfScan,
     iq: IqView,
     player: crate::playerview::PlayerView,
+    transponder: crate::transponder::Transponder,
     ipview: crate::ipview::IpView,
     modcods: crate::modcods::Modcods,
     tuned_carrier: Option<dbs_core::Carrier>,
@@ -258,6 +264,7 @@ impl App {
             iq: IqView::default(),
             player: crate::playerview::PlayerView::default(),
             ipview: crate::ipview::IpView::default(),
+            transponder: crate::transponder::Transponder::default(),
             modcods: crate::modcods::Modcods::default(),
             tuned_carrier: None,
             iq_after_tune: start.iq,
@@ -281,6 +288,12 @@ impl App {
         };
         if start.satellite_tab {
             app.tab = Tab::Satellite;
+        }
+        if start.transponder || start.search {
+            app.tab = Tab::Transponder;
+        }
+        if start.search {
+            app.start_search();
         }
         app.show_saved_carriers();
         if start.scan {
@@ -464,6 +477,39 @@ impl App {
         });
     }
 
+    /// Start a manual search with the Transponder tab's form.
+    fn start_search(&mut self) {
+        let f = self.settings.search.clone();
+        self.transponder.state = crate::transponder::State::Searching;
+        self.signal = None;
+        self.tuned_name = None;
+        self.worker.send(Job::Search {
+            lnb: self.lnb,
+            freq_khz: (f.freq_mhz * 1000.0).round() as u32,
+            range_khz: f.range_mhz * 1000,
+            pol: f.pol(),
+            min_sr: f.min_sr_ksps * 1000,
+            standard: f.standard,
+            pls: f.pls(),
+        });
+    }
+
+    /// Put a carrier in the Discover list (and the satellite's saved list),
+    /// unless the list has it already. Returns its row.
+    fn add_carrier(&mut self, c: Carrier) -> usize {
+        let near = |d: &Carrier| {
+            d.pol == c.pol && d.freq_khz.abs_diff(c.freq_khz) < (c.symbol_rate / 4000).max(1_000)
+        };
+        if let Some(i) = self.discover.carriers.iter().position(near) {
+            return i;
+        }
+        self.discover.push(c.clone());
+        let s = self.settings.satellite;
+        self.settings.satellites[s].carriers = self.discover.carriers.clone();
+        self.log(format!("Added {} to the list", c.short_name()));
+        self.discover.carriers.iter().position(near).unwrap_or(0)
+    }
+
     fn tune(&mut self, i: usize) {
         let carrier = self.discover.carriers[i].clone();
         self.discover.selected = Some(i);
@@ -545,6 +591,37 @@ impl App {
                     );
                     let line = self.output.clone();
                     self.log(line);
+                }
+                Event::SearchDone {
+                    found,
+                    others,
+                    elapsed,
+                } => {
+                    use crate::transponder::State;
+                    self.output = match &found {
+                        Some(c) => format!(
+                            "{} | search | {} SNR {:.1} dB @ {:.1} s",
+                            self.device,
+                            c.short_name(),
+                            c.snr_db,
+                            elapsed.as_secs_f32()
+                        ),
+                        None => format!(
+                            "{} | search | no carrier @ {:.1} s",
+                            self.device,
+                            elapsed.as_secs_f32()
+                        ),
+                    };
+                    let line = self.output.clone();
+                    self.log(line);
+                    self.transponder.state = match found {
+                        Some(carrier) => State::Found {
+                            carrier,
+                            others,
+                            elapsed,
+                        },
+                        None => State::Nothing { elapsed },
+                    };
                 }
                 Event::Signal(s) => {
                     self.modcods.add(&s);
@@ -669,6 +746,7 @@ impl App {
             let tabs = [
                 (Tab::Satellite, format!("Satellite ({})", self.sat_title())),
                 (Tab::Discover, format!("Discover ({n})")),
+                (Tab::Transponder, "Transponder".to_string()),
                 (Tab::RfScan, "RF Scan".to_string()),
                 (Tab::Iq, "I/Q".to_string()),
                 (Tab::Player, "Player".to_string()),
@@ -1146,6 +1224,22 @@ impl eframe::App for App {
                 }
             }
             Tab::Player => self.player.ui(ui, &ts),
+            Tab::Transponder => {
+                let busy = self.scanning.is_some()
+                    || self.rf_scanning.is_some()
+                    || matches!(self.transponder.state, crate::transponder::State::Searching);
+                match self.transponder.ui(ui, &mut self.settings.search, busy) {
+                    Some(crate::transponder::Action::Search) => self.start_search(),
+                    Some(crate::transponder::Action::Tune(c)) => {
+                        let i = self.add_carrier(c);
+                        self.tune(i);
+                    }
+                    Some(crate::transponder::Action::Add(c)) => {
+                        self.add_carrier(c);
+                    }
+                    None => {}
+                }
+            }
             Tab::Ip => self.ipview.ui(ui, &ts),
             Tab::Log => {
                 egui::ScrollArea::vertical()

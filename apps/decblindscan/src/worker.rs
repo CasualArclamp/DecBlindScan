@@ -9,7 +9,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::tsfeed::{TsFeed, TsShared};
-use dbs_core::{BlindMode, Carrier, Frontend, Lnb, RfPoint, ScanEvent, ScanRange, SignalInfo};
+use dbs_core::{
+    BlindMode, Carrier, Frontend, Lnb, PlScrambling, Pol, RfPoint, ScanEvent, ScanRange,
+    SignalInfo, Standard,
+};
 
 pub enum Job {
     Scan {
@@ -28,6 +31,17 @@ pub enum Job {
     },
     /// Pass one stream (ISI) of the tuned carrier, or all.
     Isi(Option<u8>),
+    /// Manual carrier search (Transponder tab): a device blind scan of
+    /// `freq_khz` +/- `range_khz`, then the nearest carrier that matches.
+    Search {
+        lnb: Lnb,
+        freq_khz: u32,
+        range_khz: u32,
+        pol: Pol,
+        min_sr: u32,
+        standard: Option<Standard>,
+        pls: Option<PlScrambling>,
+    },
 }
 
 pub enum Event {
@@ -49,6 +63,13 @@ pub enum Event {
     },
     RfDone {
         stopped: bool,
+        elapsed: Duration,
+    },
+    /// The manual search ended: the nearest matching carrier, and the
+    /// count of other carriers in the window.
+    SearchDone {
+        found: Option<Carrier>,
+        others: usize,
         elapsed: Duration,
     },
     Signal(SignalInfo),
@@ -140,6 +161,8 @@ impl Worker {
                     match job {
                         Job::Scan { lnb, ranges, mode } => {
                             tuned = false;
+                            // A blind scan uses the default PL scrambling.
+                            let _ = fe.set_pls(None);
                             let t0 = Instant::now();
                             let mut stopped = false;
                             for (i, range) in ranges.iter().enumerate() {
@@ -178,6 +201,66 @@ impl Worker {
                             });
                         }
                         Job::Isi(_) => {}
+                        Job::Search {
+                            lnb,
+                            freq_khz,
+                            range_khz,
+                            pol,
+                            min_sr,
+                            standard,
+                            pls,
+                        } => {
+                            tuned = false;
+                            let t0 = Instant::now();
+                            if let Err(e) = fe.set_pls(pls)
+                                && pls.is_some()
+                            {
+                                send(Event::Error(e));
+                            }
+                            let range = ScanRange {
+                                start_khz: freq_khz.saturating_sub(range_khz),
+                                stop_khz: freq_khz + range_khz,
+                                pol,
+                            };
+                            send(Event::Log(format!(
+                                "Search {:.3} MHz +/- {} MHz {}",
+                                f64::from(freq_khz) / 1000.0,
+                                range_khz / 1000,
+                                pol.label()
+                            )));
+                            let mut all = Vec::new();
+                            let r = fe.blind_scan(&lnb, &range, BlindMode::Device, &mut |e| {
+                                if stop2.load(Ordering::Relaxed) {
+                                    return false;
+                                }
+                                match e {
+                                    ScanEvent::Found(c) => all.push(c),
+                                    ScanEvent::Log(s) => {
+                                        send(Event::Log(s));
+                                    }
+                                    _ => {}
+                                }
+                                true
+                            });
+                            if let Err(e) = r {
+                                send(Event::Error(e));
+                            }
+                            let ok: Vec<Carrier> = all
+                                .into_iter()
+                                .filter(|c| c.freq_khz.abs_diff(freq_khz) <= range_khz)
+                                .filter(|c| c.symbol_rate >= min_sr)
+                                .filter(|c| standard.is_none_or(|s| c.standard == s))
+                                .collect();
+                            let best = ok
+                                .iter()
+                                .min_by_key(|c| c.freq_khz.abs_diff(freq_khz))
+                                .cloned();
+                            send(Event::SearchDone {
+                                others: ok.len().saturating_sub(best.is_some() as usize),
+                                found: best,
+                                elapsed: t0.elapsed(),
+                            });
+                        }
                         Job::RfScan {
                             lnb,
                             ranges,

@@ -80,6 +80,9 @@ pub struct Settings {
     /// Window: outer position and inner size, points: x, y, width, height.
     #[serde(default)]
     pub window: Option<[f32; 4]>,
+    /// The Transponder tab's search form.
+    #[serde(default)]
+    pub search: crate::transponder::SearchForm,
 }
 
 impl Default for Settings {
@@ -89,6 +92,7 @@ impl Default for Settings {
             satellite: 0,
             device: None,
             blind_mode: BlindMode::default(),
+            search: Default::default(),
             window: None,
         }
     }

@@ -96,6 +96,14 @@ impl SignalInfo {
     }
 }
 
+/// A DVB-S2 physical-layer scrambling sequence (EN 302 307-1 clause 5.5.4):
+/// an 18-bit root code or Gold code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PlScrambling {
+    Root(u32),
+    Gold(u32),
+}
+
 /// One point of an RF scan.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RfPoint {
@@ -160,6 +168,12 @@ pub trait Frontend: Send {
     /// meaning depends on the receiver.
     fn iq_symbols(&mut self, _n: usize, _point: u8) -> Result<Vec<(i8, i8)>, String> {
         Err("this receiver gives no I/Q symbols".into())
+    }
+
+    /// Set the DVB-S2 physical-layer scrambling for the next searches and
+    /// tunes. `None` is the default sequence (root code 1).
+    fn set_pls(&mut self, _pls: Option<PlScrambling>) -> Result<(), String> {
+        Err("this receiver cannot set the PL scrambling".into())
     }
 
     /// Start the transport stream of the tuned carrier.

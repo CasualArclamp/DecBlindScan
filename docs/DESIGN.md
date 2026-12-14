@@ -278,3 +278,22 @@ Limits and guesses:
 - The RF level in dBm is an estimate: `rfagc_gain` 25000 = -25 dBm, 55000 = -70 dBm.
 - No RF scan, no I/Q symbols, no MATYPE, no generic (GSE) streams on the SE.
 
+## TS pin medium (fix, 2026-12-14)
+
+- The TBS driver links the tuner output pin and the receiver input pin with a medium (`KSPROPERTY_PIN_MEDIUMS`). Its id changes when the driver loads the box again: `0x8C803EA0` on 2026-12-12, `0xF8802390` on 2026-12-14.
+- A stored id made every stream start fail with error 1169 (ERROR_NO_MATCH). `TsPin::open` now reads the medium of tuner pin 1 at each start.
+- `examples/pin_count.rs` shows the pin instance counts and the mediums (read-only).
+- Open: the generic (GSE) output gives only 9 to 12 Mbit/s. On 12406.9 V (about 23 Mbit/s) the decoder found 183 frames in 8 s, but about 1470 frames come each second. The TS clock registers of the generic set are the first suspect.
+
+## Transponder tab (layout A, 2026-12-14)
+
+EBSpro's manual "Search Carrier" panel.
+
+- Form: frequency, search range (+/- MHz), polarisation (V/R, H/L), minimum symbol rate (100 to 10000 kS/s). Advanced: standard (Auto, DVB-S, DVB-S2) and PL scrambling (Off, Root, Gold, with an 18-bit code). "Auto-search of code" shows but is not done.
+- The form is saved in the settings (`search`).
+- `Job::Search`: the device blind scan (Blindscan 2) of the window, then the nearest carrier that matches the minimum SR and the standard. The status line gives the time and the count of other carriers in the window.
+- Result card: the carrier facts, **Tune** (puts the carrier in the Discover list if it is not there, then tunes) and **Add to list** (also saved with the satellite).
+- PL scrambling: `Frontend::set_pls`. On the 5927 it writes PLROOT2..0 (`0xF2AC`-`0xF2AE`: mode 0 root or 1 Gold in bits 3:2, code bits 17:0). The setting stays for the tune of the found carrier. A blind scan sets the default (root 1) again. Not on the 5927SE.
+- Flags: `--transponder` opens the tab, `--search` starts a search with the saved form.
+- Checked on the 5927: 12406.9 V +/- 5 MHz found 12406.938 V 49088.5 kS/s in 2.9 s. 12600 V with PLS root 1: no carrier in 2.1 s, no register error. Not checked: a carrier with a PL scrambling code other than root 1, and the Tune and Add to list buttons by a click.
+

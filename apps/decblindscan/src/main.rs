@@ -16,6 +16,7 @@ mod rfscan;
 mod settings;
 mod shot;
 mod theme;
+mod transponder;
 mod tsfeed;
 mod worker;
 
@@ -33,6 +34,8 @@ fn main() -> eframe::Result {
     let mut iq = false;
     let mut player = false;
     let mut ip_tab = false;
+    let mut transponder_tab = false;
+    let mut search = false;
     let mut diseqc = dbs_core::Diseqc::None;
     let mut satellite_tab = false;
     let mut tune_index = 2usize;
@@ -51,6 +54,8 @@ fn main() -> eframe::Result {
             "--iq" => iq = true,
             "--player" => player = true,
             "--ip" => ip_tab = true,
+            "--transponder" => transponder_tab = true,
+            "--search" => search = true,
             "--satellite" => satellite_tab = true,
             // --diseqc c1..c4 | u1..u16 | a | b
             "--diseqc" => {
@@ -111,6 +116,8 @@ fn main() -> eframe::Result {
                     iq,
                     player,
                     ip: ip_tab,
+                    transponder: transponder_tab,
+                    search,
                     settings,
                     settings_error,
                     no_save,
