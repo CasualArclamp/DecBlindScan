@@ -491,6 +491,7 @@ impl App {
             min_sr: f.min_sr_ksps * 1000,
             standard: f.standard,
             pls: f.pls(),
+            auto_code: f.auto_code,
         });
     }
 
@@ -592,11 +593,29 @@ impl App {
                     let line = self.output.clone();
                     self.log(line);
                 }
+                Event::CodeSearch { code, tried } => {
+                    use crate::transponder::State;
+                    let since = match self.transponder.state {
+                        State::CodeSearch { since, .. } => since,
+                        _ => Instant::now(),
+                    };
+                    self.transponder.state = State::CodeSearch { code, tried, since };
+                }
                 Event::SearchDone {
                     found,
                     others,
                     elapsed,
+                    code,
                 } => {
+                    // The found code goes into the form: the next search and
+                    // the tune use it.
+                    if let Some(p) = code {
+                        let f = &mut self.settings.search;
+                        (f.pls_mode, f.pls_code) = match p {
+                            dbs_core::PlScrambling::Root(n) => (1, n),
+                            dbs_core::PlScrambling::Gold(n) => (2, n),
+                        };
+                    }
                     use crate::transponder::State;
                     self.output = match &found {
                         Some(c) => format!(
@@ -619,6 +638,7 @@ impl App {
                             carrier,
                             others,
                             elapsed,
+                            code,
                         },
                         None => State::Nothing { elapsed },
                     };
@@ -1227,9 +1247,14 @@ impl eframe::App for App {
             Tab::Transponder => {
                 let busy = self.scanning.is_some()
                     || self.rf_scanning.is_some()
-                    || matches!(self.transponder.state, crate::transponder::State::Searching);
+                    || matches!(
+                        self.transponder.state,
+                        crate::transponder::State::Searching
+                            | crate::transponder::State::CodeSearch { .. }
+                    );
                 match self.transponder.ui(ui, &mut self.settings.search, busy) {
                     Some(crate::transponder::Action::Search) => self.start_search(),
+                    Some(crate::transponder::Action::Stop) => self.worker.stop(),
                     Some(crate::transponder::Action::Tune(c)) => {
                         let i = self.add_carrier(c);
                         self.tune(i);

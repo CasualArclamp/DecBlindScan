@@ -974,6 +974,104 @@ impl Frontend for Tbs5927 {
 
     /// PDELCTRL1 `FILTER_EN` with `ISIENTRY` and `ISIBITENA` = 0xFF: only
     /// frames of this ISI pass to the output.
+    /// The 5927's code search. A code changes only the data, not the PL
+    /// header, so the demod lock stays while the codes change: no new
+    /// acquisition for each code. On 12406.9 V a right code gave the stream
+    /// lock in about 50 ms, a wrong code lost it after about 420 ms
+    /// (`pls_probe`, 2026-12-14). So a hit is checked again for 600 ms:
+    /// a late lock from the code before must not count.
+    fn pls_search(
+        &mut self,
+        lnb: &Lnb,
+        range: &ScanRange,
+        min_sr: u32,
+        codes: &mut dyn Iterator<Item = u32>,
+        tried: &mut dyn FnMut(u32) -> bool,
+    ) -> Result<Option<(Carrier, dbs_core::PlScrambling)>, String> {
+        use dbs_core::PlScrambling::Gold;
+        self.tuned = None;
+        let mid = range.start_khz / 2 + range.stop_khz / 2;
+        if !lnb.reachable(mid) {
+            return Err(format!(
+                "{:.3} MHz is outside the tuner IF range with this LNB.",
+                f64::from(mid) / 1000.0
+            ));
+        }
+        let t = lnb.tune(mid);
+        self.set_lnb(lnb, range.pol, t.tone_22k).map_err(err)?;
+        let (saved, _) = self.sweep_begin()?;
+        let mut regs = saved;
+        self.tune_if(&mut regs, t.if_khz, WIDE_CUTOFF_MHZ)
+            .map_err(err)?;
+        let span = (((range.stop_khz - range.start_khz) / 2) as i32).clamp(1_000, WINDOW_KHZ);
+        let sr_min = f64::from(min_sr).max(1e6);
+        let acquire = |me: &Self| {
+            me.search(
+                20e6,
+                sr_min,
+                2.0 * f64::from(span) * 1000.0 + 2e6,
+                -span,
+                span,
+            )
+        };
+        let Some(mut lock) = acquire(self).map_err(err)? else {
+            return Ok(None);
+        };
+        if self.r(DMDSTATE).map_err(err)? & 0x20 != 0 {
+            // DVB-S has no PL scrambling.
+            return Ok(None);
+        }
+        let stream = |me: &Self| me.r(PDELSTATUS1).map(|v| v & 0x02 != 0).map_err(err);
+        // Four normal QPSK frames, at least 60 ms (the I2C reads).
+        let wait =
+            Duration::from_millis(((4.0 * 33_282.0 / lock.sr * 1000.0) as u64).clamp(60, 2_000));
+        let mut found = None;
+        let mut prev: Option<u32> = None;
+        for (n, code) in codes.enumerate() {
+            if !tried(code) {
+                return Ok(None);
+            }
+            self.set_pls(Some(Gold(code)))?;
+            let t0 = Instant::now();
+            let hit = loop {
+                if stream(self)? {
+                    break true;
+                }
+                if t0.elapsed() > wait {
+                    break false;
+                }
+            };
+            if hit {
+                for c in [Some(code), prev].into_iter().flatten() {
+                    self.set_pls(Some(Gold(c)))?;
+                    thread::sleep(Duration::from_millis(600) + wait);
+                    if stream(self)? {
+                        found = Some(c);
+                        break;
+                    }
+                }
+                if found.is_some() {
+                    break;
+                }
+            }
+            prev = Some(code);
+            // Check the demod lock now and then; lock again if it went.
+            if n % 50 == 49 && self.r(DSTATUS).map_err(err)? & 0x08 == 0 {
+                match acquire(self).map_err(err)? {
+                    Some(l) => lock = l,
+                    None => return Ok(None),
+                }
+            }
+        }
+        let Some(code) = found else {
+            return Ok(None);
+        };
+        lock.valid = true;
+        let c = self.describe(lnb, range, t.if_khz, lock).map_err(err)?;
+        self.tuned = Some(c.clone());
+        Ok(Some((c, Gold(code))))
+    }
+
     /// PLROOT2 (mode in bits 3:2: 0 root, 1 Gold; code bits 17:16),
     /// PLROOT1 and PLROOT0. The demod keeps them over tunes and scans.
     fn set_pls(&mut self, pls: Option<dbs_core::PlScrambling>) -> Result<(), String> {

@@ -305,11 +305,25 @@ Facts found on the way:
 
 EBSpro's manual "Search Carrier" panel.
 
-- Form: frequency, search range (+/- MHz), polarisation (V/R, H/L), minimum symbol rate (100 to 10000 kS/s). Advanced: standard (Auto, DVB-S, DVB-S2) and PL scrambling (Off, Root, Gold, with an 18-bit code). "Auto-search of code" shows but is not done.
+- Form: frequency, search range (+/- MHz), polarisation (V/R, H/L), minimum symbol rate (100 to 10000 kS/s). Advanced: standard (Auto, DVB-S, DVB-S2) and PL scrambling (Off, Root, Gold, with an 18-bit code). "Auto-search of code" is described below.
 - The form is saved in the settings (`search`).
 - `Job::Search`: the device blind scan (Blindscan 2) of the window, then the nearest carrier that matches the minimum SR and the standard. The status line gives the time and the count of other carriers in the window.
 - Result card: the carrier facts, **Tune** (puts the carrier in the Discover list if it is not there, then tunes) and **Add to list** (also saved with the satellite).
 - PL scrambling: `Frontend::set_pls`. On the 5927 it writes PLROOT2..0 (`0xF2AC`-`0xF2AE`: mode 0 root or 1 Gold in bits 3:2, code bits 17:0). The setting stays for the tune of the found carrier. A blind scan sets the default (root 1) again. Not on the 5927SE.
 - Flags: `--transponder` opens the tab, `--search` starts a search with the saved form.
 - Checked on the 5927: 12406.9 V +/- 5 MHz found 12406.938 V 49088.5 kS/s in 2.9 s. 12600 V with PLS root 1: no carrier in 2.1 s, no register error. Not checked: a carrier with a PL scrambling code other than root 1, and the Tune and Add to list buttons by a click.
+
+## Auto-search of the PL code (2026-12-14)
+
+- When no carrier in the window gives a stream and "Auto-search of code" is on, the worker calls `Frontend::pls_search`.
+- On the 5927, the demod first locks a carrier in the window. A demod lock without a stream lock is what a scrambled carrier gives.
+- A code changes only the data, not the PL header. So the demod lock stays while the codes change, and no new acquisition is necessary for each code.
+- `pls_probe` on 12406.9 V: a right code gives the stream lock (`PDELSTATUS1` bit 1) in about 50 ms. A wrong code loses it after about 420 ms.
+- Each code waits for 4 normal QPSK frames, at least 60 ms: about 80 ms for each code at 49 MS/s, about 10 codes a second.
+- A hit is checked again: the code is set again and the stream lock must stay for 600 ms. If not, the code before is checked, because its lock can come late.
+- Every 50 codes the demod lock is checked. If it went, the carrier is locked again.
+- Order (`pls_search_order`): Gold 0 (the default), then common codes from community lists (not checked here), then all Gold codes 0 to 262143. All codes take about 7 hours, so the search shows its progress and has a Stop button.
+- The found code goes into the form (Gold), so the tune and the next search use it.
+- Checked on the 5927: with a wrong code (Gold 777) set before the search, the search found 12406.9 V with Gold 0 (order 3, 5, 7, 9, 11, 0: 2.3 s in `pls_probe`; 5.6 s in the app with the normal order). Not checked: a carrier that is really scrambled.
+- The Transponder tab content is in the middle of the tab.
 

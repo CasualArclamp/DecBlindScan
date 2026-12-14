@@ -336,6 +336,38 @@ impl Frontend for SimFrontend {
         "Simulated tuner (no hardware)".into()
     }
 
+    /// The simulated sky has no scrambled carriers: the nearest carrier in
+    /// the range has the default code (Gold 0).
+    fn pls_search(
+        &mut self,
+        _lnb: &Lnb,
+        range: &ScanRange,
+        min_sr: u32,
+        codes: &mut dyn Iterator<Item = u32>,
+        tried: &mut dyn FnMut(u32) -> bool,
+    ) -> Result<Option<(Carrier, crate::PlScrambling)>, String> {
+        let mid = range.start_khz / 2 + range.stop_khz / 2;
+        let Some(c) = self
+            .sky
+            .iter()
+            .filter(|c| c.pol == range.pol && c.symbol_rate >= min_sr)
+            .filter(|c| (range.start_khz..=range.stop_khz).contains(&c.freq_khz))
+            .min_by_key(|c| c.freq_khz.abs_diff(mid))
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        for code in codes {
+            if !tried(code) {
+                return Ok(None);
+            }
+            if code == 0 {
+                return Ok(Some((c, crate::PlScrambling::Gold(0))));
+            }
+        }
+        Ok(None)
+    }
+
     /// The simulated sky has no scrambled carriers: accept any setting.
     fn set_pls(&mut self, _pls: Option<crate::PlScrambling>) -> Result<(), String> {
         Ok(())

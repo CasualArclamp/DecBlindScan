@@ -41,6 +41,8 @@ pub enum Job {
         min_sr: u32,
         standard: Option<Standard>,
         pls: Option<PlScrambling>,
+        /// Search the PL scrambling code when no carrier gives a stream.
+        auto_code: bool,
     },
 }
 
@@ -71,6 +73,13 @@ pub enum Event {
         found: Option<Carrier>,
         others: usize,
         elapsed: Duration,
+        /// The code that the code search found.
+        code: Option<PlScrambling>,
+    },
+    /// The code search tries `code`, the `tried`-th code.
+    CodeSearch {
+        code: u32,
+        tried: u32,
     },
     Signal(SignalInfo),
     /// I/Q symbols of the tuned carrier.
@@ -209,6 +218,7 @@ impl Worker {
                             min_sr,
                             standard,
                             pls,
+                            auto_code,
                         } => {
                             tuned = false;
                             let t0 = Instant::now();
@@ -255,10 +265,46 @@ impl Worker {
                                 .iter()
                                 .min_by_key(|c| c.freq_khz.abs_diff(freq_khz))
                                 .cloned();
+                            let mut code = None;
+                            let mut best = best;
+                            if best.is_none() && auto_code && !stop2.load(Ordering::Relaxed) {
+                                send(Event::Log(
+                                    "No carrier gives a stream: auto-search of the PL code".into(),
+                                ));
+                                let mut tried = 0u32;
+                                let r = fe.pls_search(
+                                    &lnb,
+                                    &range,
+                                    min_sr,
+                                    &mut dbs_core::pls_search_order(),
+                                    &mut |c| {
+                                        tried += 1;
+                                        if tried == 1 || tried.is_multiple_of(5) {
+                                            send(Event::CodeSearch { code: c, tried });
+                                        }
+                                        !stop2.load(Ordering::Relaxed)
+                                    },
+                                );
+                                match r {
+                                    Ok(Some((c, p))) => {
+                                        send(Event::Log(format!(
+                                            "PL code found: {p:?} on {}",
+                                            c.short_name()
+                                        )));
+                                        best = Some(c);
+                                        code = Some(p);
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => {
+                                        send(Event::Error(e));
+                                    }
+                                }
+                            }
                             send(Event::SearchDone {
                                 others: ok.len().saturating_sub(best.is_some() as usize),
                                 found: best,
                                 elapsed: t0.elapsed(),
+                                code,
                             });
                         }
                         Job::RfScan {

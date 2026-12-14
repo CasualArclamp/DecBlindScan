@@ -104,6 +104,20 @@ pub enum PlScrambling {
     Gold(u32),
 }
 
+/// Gold codes that the code search tries first: 0 (the default, root 1)
+/// and values that community lists give for feeds. Not checked here.
+pub const COMMON_GOLD_CODES: [u32; 14] = [
+    0, 1, 8, 16, 4, 131_070, 262_141, 262_142, 96_786, 74_445, 16_416, 32_768, 65_536, 131_072,
+];
+
+/// The order of the code search: the common codes, then every Gold code
+/// from 0 to 262143 (the common ones only once).
+pub fn pls_search_order() -> impl Iterator<Item = u32> {
+    COMMON_GOLD_CODES
+        .into_iter()
+        .chain((0..1u32 << 18).filter(|c| !COMMON_GOLD_CODES.contains(c)))
+}
+
 /// One point of an RF scan.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RfPoint {
@@ -174,6 +188,24 @@ pub trait Frontend: Send {
     /// tunes. `None` is the default sequence (root code 1).
     fn set_pls(&mut self, _pls: Option<PlScrambling>) -> Result<(), String> {
         Err("this receiver cannot set the PL scrambling".into())
+    }
+
+    /// Find the PL scrambling code of a carrier in `range` (the
+    /// Transponder tab's "Auto-search of code"). The demod locks the
+    /// carrier, then the codes of `codes` (Gold numbers) are tried in order
+    /// until the stream layer locks. `tried` gets each code before its test
+    /// and stops the search when it returns false. Returns the carrier and
+    /// its code, or `None` (no carrier, or no code found). The code stays
+    /// set for the next tune.
+    fn pls_search(
+        &mut self,
+        _lnb: &Lnb,
+        _range: &ScanRange,
+        _min_sr: u32,
+        _codes: &mut dyn Iterator<Item = u32>,
+        _tried: &mut dyn FnMut(u32) -> bool,
+    ) -> Result<Option<(Carrier, PlScrambling)>, String> {
+        Err("this receiver cannot search the PL scrambling code".into())
     }
 
     /// Start the transport stream of the tuned carrier.

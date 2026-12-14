@@ -28,6 +28,8 @@ pub struct SearchForm {
     /// 0 = off, 1 = root, 2 = Gold.
     pub pls_mode: u8,
     pub pls_code: u32,
+    /// Search the code when no carrier gives a stream.
+    pub auto_code: bool,
 }
 
 impl Default for SearchForm {
@@ -40,6 +42,7 @@ impl Default for SearchForm {
             standard: None,
             pls_mode: 0,
             pls_code: 0,
+            auto_code: false,
         }
     }
 }
@@ -64,10 +67,18 @@ pub enum State {
     #[default]
     Idle,
     Searching,
+    /// The code search runs: the current code and the count tried.
+    CodeSearch {
+        code: u32,
+        tried: u32,
+        since: std::time::Instant,
+    },
     Found {
         carrier: Carrier,
         others: usize,
         elapsed: Duration,
+        /// The PL code that the code search found.
+        code: Option<PlScrambling>,
     },
     Nothing {
         elapsed: Duration,
@@ -77,11 +88,14 @@ pub enum State {
 #[derive(Default)]
 pub struct Transponder {
     pub state: State,
+    /// The content height of the last frame, to put it in the middle.
+    height: f32,
 }
 
 /// What the user asked for.
 pub enum Action {
     Search,
+    Stop,
     Tune(Carrier),
     Add(Carrier),
 }
@@ -89,12 +103,17 @@ pub enum Action {
 impl Transponder {
     pub fn ui(&mut self, ui: &mut egui::Ui, form: &mut SearchForm, busy: bool) -> Option<Action> {
         let mut action = None;
-        ui.add_space(6.0);
-        ui.horizontal_top(|ui| {
+        // The form and the card in the middle of the tab.
+        const WIDTH: f32 = 300.0 + 16.0 + 320.0;
+        let avail = ui.available_size();
+        let top = ((avail.y - self.height) / 2.0).max(6.0);
+        ui.add_space(top);
+        let r = ui.horizontal_top(|ui| {
+            ui.add_space(((avail.x - WIDTH) / 2.0).max(0.0));
             ui.vertical(|ui| {
                 ui.set_width(300.0);
-                if self.form(ui, form, busy) {
-                    action = Some(Action::Search);
+                if let Some(a) = self.form(ui, form, busy) {
+                    action = Some(a);
                 }
             });
             ui.add_space(16.0);
@@ -105,11 +124,16 @@ impl Transponder {
                 }
             });
         });
+        let h = r.response.rect.height();
+        if (h - self.height).abs() > 1.0 {
+            self.height = h;
+            ui.ctx().request_repaint();
+        }
         action
     }
 
-    /// The form; true when Search carrier was clicked.
-    fn form(&mut self, ui: &mut egui::Ui, f: &mut SearchForm, busy: bool) -> bool {
+    /// The form; Search or Stop when its button was clicked.
+    fn form(&mut self, ui: &mut egui::Ui, f: &mut SearchForm, busy: bool) -> Option<Action> {
         egui::Grid::new("search_form")
             .num_columns(2)
             .spacing([12.0, 8.0])
@@ -186,21 +210,34 @@ impl Transponder {
                         });
                         ui.end_row();
                     });
-                ui.add_enabled(
-                    false,
-                    egui::Checkbox::new(&mut false, "Auto-search of code"),
-                )
-                .on_disabled_hover_text("Not done yet.");
+                ui.checkbox(&mut f.auto_code, "Auto-search of code")
+                    .on_hover_text(
+                        "When no carrier gives a stream, lock the carrier and try the PL \
+                     scrambling codes: common codes first, then all 262144 Gold codes \
+                     (about 10 codes a second at high symbol rates).",
+                    );
             });
         ui.add_space(8.0);
         let status = match &self.state {
             State::Idle => "-".to_string(),
             State::Searching => format!("Searching {:.3} MHz ± {} MHz …", f.freq_mhz, f.range_mhz),
+            State::CodeSearch { code, tried, since } => format!(
+                "Code search: Gold {code} ({tried} tried, {:.0}/s)",
+                f64::from(*tried) / since.elapsed().as_secs_f64().max(0.1)
+            ),
             State::Found {
-                elapsed, others, ..
+                elapsed,
+                others,
+                code,
+                ..
             } => format!(
-                "Found in {:.1} s{}",
+                "Found in {:.1} s{}{}",
                 elapsed.as_secs_f32(),
+                match code {
+                    Some(PlScrambling::Gold(n)) => format!(", PL code Gold {n}"),
+                    Some(PlScrambling::Root(n)) => format!(", PL code root {n}"),
+                    None => String::new(),
+                },
                 if *others > 0 {
                     format!(" ({others} more in the window)")
                 } else {
@@ -219,15 +256,27 @@ impl Transponder {
                 ui.vertical_centered(|ui| ui.label(RichText::new(status).monospace()));
             });
         ui.add_space(6.0);
-        let go = ui.add_enabled(
-            !busy,
-            egui::Button::new("Search carrier  🔍").min_size(egui::vec2(300.0, 32.0)),
-        );
-        go.clicked()
+        let searching = matches!(self.state, State::Searching | State::CodeSearch { .. });
+        let size = egui::vec2(300.0, 32.0);
+        if searching {
+            ui.add(egui::Button::new("Stop").min_size(size))
+                .clicked()
+                .then_some(Action::Stop)
+        } else {
+            ui.add_enabled(
+                !busy,
+                egui::Button::new("Search carrier  🔍").min_size(size),
+            )
+            .clicked()
+            .then_some(Action::Search)
+        }
     }
 
     fn result(&mut self, ui: &mut egui::Ui) -> Option<Action> {
-        let State::Found { carrier: c, .. } = &self.state else {
+        let State::Found {
+            carrier: c, code, ..
+        } = &self.state
+        else {
             ui.label(RichText::new("Result").color(theme::ACCENT));
             ui.colored_label(
                 theme::MUTED,
@@ -262,6 +311,15 @@ impl Transponder {
                 );
                 row("Coding", c.coding.label().into());
                 row("SNR", format!("{:.1} dB", c.snr_db));
+                if let Some(p) = code {
+                    row(
+                        "PL code",
+                        match p {
+                            PlScrambling::Gold(n) => format!("Gold {n}"),
+                            PlScrambling::Root(n) => format!("root {n}"),
+                        },
+                    );
+                }
             });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
